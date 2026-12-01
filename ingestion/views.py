@@ -8,6 +8,7 @@ from rest_framework.views import APIView
 from .authentication import BearerIntegrationPermission
 from .models import DetectionEvent, RejectedDetection
 from .serializers import DetectionEventSerializer
+from rules.services import evaluate_detection
 
 
 logger = logging.getLogger(__name__)
@@ -68,6 +69,8 @@ class DetectionEventView(APIView):
                         "confidence": data["confidence"],
                     },
                 )
+                if created:
+                    evaluate_detection(event)
         except DatabaseError:
             logger.exception(
                 "Failed to persist detection event",

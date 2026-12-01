@@ -1,7 +1,11 @@
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
+from actuators.models import Actuator, TasmotaAction
+from audit.models import ActivationAudit, OutboxItem
 from .models import DetectionEvent, RejectedDetection
+from plates.models import Plate
+from rules.models import ActivationRule
 
 
 @override_settings(NEXO_INTEGRATION_BEARER_TOKEN="test-integration-token")
@@ -109,3 +113,31 @@ class DetectionEventViewTests(APITestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertFalse(DetectionEvent.objects.exists())
+
+    def test_matching_rule_schedules_exactly_one_outbox_item(self):
+        plate = Plate.objects.create(plate="AB123CD")
+        actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        action = TasmotaAction.objects.create(
+            actuator=actuator,
+            name="Encender",
+            command="Power ON",
+        )
+        ActivationRule.objects.create(
+            plate=plate,
+            actuator=actuator,
+            action=action,
+            min_confidence="0.8000",
+        )
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload(),
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 202)
+        event = DetectionEvent.objects.get(read_id="read-001")
+        self.assertEqual(OutboxItem.objects.filter(detection=event).count(), 1)
+        audit = ActivationAudit.objects.get(read_id="read-001")
+        self.assertEqual(audit.decision, "action_scheduled")

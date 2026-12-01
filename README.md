@@ -75,3 +75,18 @@ patente ni credenciales.
 
 Las IP de actuadores deben pertenecer a una red privada o local. La accion
 seleccionada debe pertenecer al actuador indicado.
+
+## Outbox y worker
+
+Las detecciones aceptadas que cumplen una regla crean una entrada durable en
+PostgreSQL. El endpoint no ejecuta llamadas HTTP directamente. Para procesar
+las entradas pendientes sin activar hardware desde las pruebas:
+
+```powershell
+python manage.py process_outbox --limit 100
+```
+
+Cada entrada tiene estado pendiente, procesando, enviada o fallida. El worker
+usa un timeout de 3 segundos y no repite automaticamente comandos no
+idempotentes ante fallos de red. Las auditorias identifican la lectura y la
+regla evaluada, pero no contienen la patente completa ni credenciales.
