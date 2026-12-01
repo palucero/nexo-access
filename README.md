@@ -63,3 +63,15 @@ aceptado para un evento es:
 `read_id` es la clave de idempotencia. `plate` se normaliza a mayusculas,
 eliminando espacios y separadores. Los eventos rechazados no registran la
 patente ni credenciales.
+
+## CRUD de patentes, actuadores y reglas
+
+- `/api/plates/` administra la whitelist. Las patentes se normalizan a
+  mayusculas y eliminan espacios y separadores.
+- `/api/actuators/` administra actuadores Tasmota y sus acciones configurables.
+  `password` se cifra en reposo y no se devuelve en respuestas.
+- `/api/rules/` relaciona una patente, un actuador y una accion, con un umbral
+  minimo de confianza configurable.
+
+Las IP de actuadores deben pertenecer a una red privada o local. La accion
+seleccionada debe pertenecer al actuador indicado.

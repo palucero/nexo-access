@@ -145,3 +145,5 @@ NEXO_INTEGRATION_BEARER_TOKEN = env(
     "NEXO_INTEGRATION_BEARER_TOKEN",
     default="",
 )
+
+FERNET_KEYS = env.list("FERNET_KEYS", default=[SECRET_KEY])
