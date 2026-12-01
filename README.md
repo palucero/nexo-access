@@ -35,3 +35,31 @@ administrar actuadores Tasmota y ejecutar reglas de acceso.
 
 Los secretos no deben almacenarse en el repositorio. Nexo Acceso no accede a
 ninguna base de datos de `plate-recognition`.
+
+## Recepcion de detecciones
+
+El endpoint acepta eventos JSON mediante HTTPS:
+
+```text
+POST /api/detections/
+Authorization: Bearer <token>
+```
+
+El token debe configurarse en `NEXO_INTEGRATION_BEARER_TOKEN`. El formato
+aceptado para un evento es:
+
+```json
+{
+  "schema_version": 1,
+  "camera_id": "camera-01",
+  "read_id": "lectura-unica",
+  "timestamp": "2026-12-01T19:42:39.435-03:00",
+  "plate": "AB 123 CD",
+  "valid": true,
+  "confidence": 0.9876
+}
+```
+
+`read_id` es la clave de idempotencia. `plate` se normaliza a mayusculas,
+eliminando espacios y separadores. Los eventos rechazados no registran la
+patente ni credenciales.
