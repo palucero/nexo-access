@@ -19,8 +19,20 @@ class TasmotaActionSerializer(serializers.ModelSerializer):
         return value
 
 
+class TasmotaActionCrudSerializer(TasmotaActionSerializer):
+    actuator = serializers.PrimaryKeyRelatedField(
+        queryset=Actuator.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+
+    class Meta(TasmotaActionSerializer.Meta):
+        fields = ["id", "actuator", "name", "command"]
+        validators = []
+
+
 class ActuatorSerializer(serializers.ModelSerializer):
-    actions = TasmotaActionSerializer(many=True)
+    actions = TasmotaActionSerializer(many=True, required=False)
     password = serializers.CharField(
         write_only=True,
         required=False,

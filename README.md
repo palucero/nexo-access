@@ -72,6 +72,9 @@ patente ni credenciales.
   `password` se cifra en reposo y no se devuelve en respuestas.
 - `/api/rules/` relaciona una patente, un actuador y una accion, con un umbral
   minimo de confianza configurable.
+- `/api/actuators/actions/` ofrece CRUD independiente de las acciones Tasmota,
+  y permite crear acciones sin asignar un actuador para vincularlas despues.
+  La pagina `/api/actuators/` incluye un boton para abrir este CRUD.
 
 Las IP de actuadores deben pertenecer a una red privada o local. La accion
 seleccionada debe pertenecer al actuador indicado.

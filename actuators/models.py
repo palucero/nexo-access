@@ -1,6 +1,7 @@
 import ipaddress
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.db import models
 from fernet_fields import EncryptedCharField
 
@@ -32,6 +33,8 @@ class TasmotaAction(models.Model):
         Actuator,
         related_name="actions",
         on_delete=models.CASCADE,
+        null=True,
+        blank=True,
     )
     name = models.CharField(max_length=128)
     command = models.CharField(
@@ -40,4 +43,10 @@ class TasmotaAction(models.Model):
     )
 
     class Meta:
-        unique_together = ("actuator", "name")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["actuator", "name"],
+                condition=Q(actuator__isnull=False),
+                name="unique_action_name_per_actuator",
+            )
+        ]

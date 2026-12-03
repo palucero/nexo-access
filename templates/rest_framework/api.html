@@ -1,0 +1,10 @@
+{% extends "rest_framework/base.html" %}
+
+{% block request_forms %}
+  {% if request.path == "/api/actuators/" %}
+    <div class="pull-left" style="margin: 0 0 10px 0">
+      <a class="btn btn-success" href="/api/actuators/actions/">Crear Action</a>
+    </div>
+  {% endif %}
+  {{ block.super }}
+{% endblock request_forms %}
