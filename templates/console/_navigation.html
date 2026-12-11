@@ -1,0 +1,17 @@
+<header class="topbar">
+  <a class="brand" href="{% url 'console:dashboard' %}">Nexo Access</a>
+  <nav aria-label="Navegación principal">
+    <a href="{% url 'console:vehicle-list' %}">Vehículos</a>
+    <a href="{% url 'console:list-list' %}">Listas</a>
+    <a href="{% url 'console:rule-list' %}">Reglas</a>
+    <a href="/api/actuators/">Actuadores</a>
+    <a href="/api/actuators/actions/">Acciones</a>
+  </nav>
+  <div class="account">
+    <span>{{ request.user.get_username }}</span>
+    <form method="post" action="/admin/logout/">
+      {% csrf_token %}
+      <button class="link-button" type="submit">Salir</button>
+    </form>
+  </div>
+</header>

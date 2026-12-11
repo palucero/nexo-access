@@ -1,0 +1,40 @@
+{% extends "console/base.html" %}
+
+{% block title %}Listas · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">CONFIGURACIÓN</p><h1>Listas de vehículos</h1><p class="muted">Una regla puede usar cada colección como su conjunto de coincidencias.</p></div>
+    <a class="button primary" href="{% url 'console:list-create' %}">Nueva lista</a>
+  </div>
+  <section class="panel">
+    {% if lists %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nombre</th><th>Vehículos</th><th>Reglas asociadas</th><th></th></tr></thead>
+          <tbody>
+            {% for vehicle_list in lists %}
+              <tr>
+                <td><strong>{{ vehicle_list.name }}</strong></td>
+                <td>
+                  {% for vehicle in vehicle_list.vehicles.all %}
+                    <span class="pill">{{ vehicle.plate }}</span>
+                  {% empty %}
+                    <span class="muted">Sin vehículos</span>
+                  {% endfor %}
+                </td>
+                <td>{{ vehicle_list.activation_rules.count }}</td>
+                <td class="row-actions">
+                  <a href="{% url 'console:list-edit' vehicle_list.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:list-delete' vehicle_list.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay listas. Crea una y agrégale vehículos.</p>
+    {% endif %}
+  </section>
+{% endblock %}

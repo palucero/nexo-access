@@ -4,13 +4,20 @@ from .models import ActivationRule
 
 
 class ActivationRuleSerializer(serializers.ModelSerializer):
+    runImmediately = serializers.BooleanField(
+        source="run_immediately",
+        required=False,
+        default=True,
+    )
+
     class Meta:
         model = ActivationRule
         fields = [
             "id",
-            "plate",
+            "vehicle_list",
             "actuator",
             "action",
+            "runImmediately",
             "min_confidence",
             "active",
             "created_at",

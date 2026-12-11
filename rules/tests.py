@@ -2,7 +2,7 @@ from django.contrib.auth.models import User
 from rest_framework.test import APITestCase
 
 from actuators.models import Actuator, TasmotaAction
-from plates.models import Plate
+from plates.models import ListVehicles, Vehicle
 
 
 class ActivationRuleCrudTests(APITestCase):
@@ -13,7 +13,9 @@ class ActivationRuleCrudTests(APITestCase):
             password="test-password",
         )
         self.client.force_authenticate(self.user)
-        self.plate = Plate.objects.create(plate="AB123CD")
+        vehicle = Vehicle.objects.create(plate="AB123CD")
+        self.vehicle_list = ListVehicles.objects.create(name="Lista principal")
+        self.vehicle_list.vehicles.add(vehicle)
         self.actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
         self.action = TasmotaAction.objects.create(
             actuator=self.actuator,
@@ -29,9 +31,10 @@ class ActivationRuleCrudTests(APITestCase):
         response = self.client.post(
             "/api/rules/",
             {
-                "plate": self.plate.id,
+                "vehicle_list": self.vehicle_list.id,
                 "actuator": self.actuator.id,
                 "action": self.action.id,
+                "runImmediately": False,
                 "min_confidence": "0.8500",
                 "active": True,
             },
@@ -39,12 +42,13 @@ class ActivationRuleCrudTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["runImmediately"])
 
     def test_reject_action_from_different_actuator(self):
         response = self.client.post(
             "/api/rules/",
             {
-                "plate": self.plate.id,
+                "vehicle_list": self.vehicle_list.id,
                 "actuator": self.other_actuator.id,
                 "action": self.action.id,
                 "min_confidence": "0.8500",

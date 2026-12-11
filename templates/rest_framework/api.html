@@ -1,9 +1,24 @@
 {% extends "rest_framework/base.html" %}
+{% load static %}
+
+{% block title %}{% if name %}{{ name }} · {% endif %}Nexo Access{% endblock %}
+
+{% block style %}
+  {{ block.super }}
+  <link rel="stylesheet" type="text/css" href="{% static 'console/api.css' %}">
+  <link rel="stylesheet" type="text/css" href="{% static 'console/navigation.css' %}">
+{% endblock %}
+
+{% block navbar %}
+  {% include "console/_navigation.html" %}
+{% endblock %}
+
+{% block breadcrumbs %}{% endblock %}
 
 {% block request_forms %}
   {% if request.path == "/api/actuators/" %}
     <div class="pull-left" style="margin: 0 0 10px 0">
-      <a class="btn btn-success" href="/api/actuators/actions/">Crear Action</a>
+      <a class="btn btn-success" href="/api/actuators/actions/">Crear acción</a>
     </div>
   {% endif %}
   {{ block.super }}

@@ -1,7 +1,8 @@
-from django.db import models
+from django.db.models import F
 
 from audit.models import ActivationAudit, OutboxItem
-from plates.models import Plate
+from rules.models import ActivationRule
+from plates.models import Vehicle
 
 
 def evaluate_detection(event):
@@ -13,23 +14,28 @@ def evaluate_detection(event):
         )
         return
 
-    matching_plate = Plate.objects.filter(
+    matching_vehicle = Vehicle.objects.filter(
         plate=event.plate,
         active=True,
     ).first()
-    if matching_plate is None:
+    if matching_vehicle is None:
         ActivationAudit.objects.create(
             read_id=event.read_id,
-            decision="plate_not_allowed",
+            decision="vehicle_not_allowed",
             result="no_action",
         )
         return
 
-    rules = matching_plate.activation_rules.filter(
-        active=True,
-        actuator__active=True,
-        action__actuator_id=models.F("actuator_id"),
-    ).select_related("actuator", "action")
+    rules = (
+        ActivationRule.objects.filter(
+            vehicle_list__vehicles=matching_vehicle,
+            active=True,
+            actuator__active=True,
+            action__actuator_id=F("actuator_id"),
+        )
+        .select_related("actuator", "action")
+        .distinct()
+    )
 
     scheduled = False
     for rule in rules:

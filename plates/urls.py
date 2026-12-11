@@ -1,8 +1,8 @@
 from rest_framework.routers import DefaultRouter
 
-from .views import PlateViewSet
+from .views import VehicleViewSet
 
 
 router = DefaultRouter()
-router.register("", PlateViewSet, basename="plate")
+router.register("", VehicleViewSet, basename="vehicle")
 urlpatterns = router.urls

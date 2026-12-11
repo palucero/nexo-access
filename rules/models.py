@@ -2,12 +2,12 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 from actuators.models import Actuator, TasmotaAction
-from plates.models import Plate
+from plates.models import ListVehicles
 
 
 class ActivationRule(models.Model):
-    plate = models.ForeignKey(
-        Plate,
+    vehicle_list = models.ForeignKey(
+        ListVehicles,
         related_name="activation_rules",
         on_delete=models.PROTECT,
     )
@@ -21,6 +21,7 @@ class ActivationRule(models.Model):
         related_name="activation_rules",
         on_delete=models.PROTECT,
     )
+    run_immediately = models.BooleanField(default=True)
     min_confidence = models.DecimalField(
         max_digits=5,
         decimal_places=4,

@@ -1,0 +1,34 @@
+{% extends "console/base.html" %}
+
+{% block title %}Acciones · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">CONFIGURACIÓN</p><h1>Acciones</h1><p class="muted">Configura comandos Tasmota que pueden asociarse a reglas.</p></div>
+    <a class="button primary" href="{% url 'console:action-create' %}">Nueva acción</a>
+  </div>
+  <section class="panel">
+    {% if actions %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nombre</th><th>Actuador</th><th>Comando</th><th>Acciones</th></tr></thead>
+          <tbody>
+            {% for action in actions %}
+              <tr>
+                <td><strong>{{ action.name }}</strong></td>
+                <td>{{ action.actuator.name|default:"Sin asignar" }}</td>
+                <td><code>{{ action.command }}</code></td>
+                <td class="row-actions">
+                  <a href="{% url 'console:action-edit' action.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:action-delete' action.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay acciones configuradas.</p>
+    {% endif %}
+  </section>
+{% endblock %}

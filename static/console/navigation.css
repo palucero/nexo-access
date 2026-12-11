@@ -1,0 +1,22 @@
+.topbar {
+  align-items: center;
+  background: #102a36;
+  color: white;
+  display: flex;
+  gap: 30px;
+  min-height: 66px;
+  padding: 0 max(24px, calc((100% - 1180px) / 2));
+}
+
+.brand { color: white; font-size: 19px; font-weight: 700; white-space: nowrap; }
+.topbar nav { display: flex; flex: 1; flex-wrap: wrap; gap: 20px; }
+.topbar nav a, .account { color: #e1edf0; }
+.account { align-items: center; display: flex; gap: 14px; white-space: nowrap; }
+.account form { margin: 0; }
+.link-button { background: none; border: 0; color: #e1edf0; cursor: pointer; font: inherit; padding: 0; }
+
+@media (max-width: 850px) {
+  .topbar { align-items: flex-start; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; }
+  .topbar nav { order: 3; width: 100%; }
+  .account { margin-left: auto; }
+}

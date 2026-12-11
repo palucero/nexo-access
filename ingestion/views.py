@@ -1,5 +1,7 @@
 import logging
+import re
 
+from django.conf import settings
 from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.response import Response
@@ -13,21 +15,46 @@ from rules.services import evaluate_detection
 
 logger = logging.getLogger(__name__)
 
+IGNORED_EVENT_TYPES = {
+    "plate_session_closed",
+    "camera_up",
+    "camera_down",
+}
+
 
 class DetectionEventView(APIView):
     permission_classes = [BearerIntegrationPermission]
 
     def post(self, request):
+        event_type = (
+            request.data.get("type") if isinstance(request.data, dict) else None
+        )
+        if (
+            isinstance(event_type, str)
+            and event_type in IGNORED_EVENT_TYPES
+        ):
+            return Response(
+                {"detail": "event ignored"},
+                status=status.HTTP_200_OK,
+            )
+
+        source = request.data
+        if isinstance(request.data, dict) and isinstance(
+            request.data.get("read"), dict
+        ):
+            source = request.data["read"]
         read_id = (
-            request.data.get("read_id")
-            if isinstance(request.data, dict)
-            else None
+            source.get("read_id") if isinstance(source, dict) else None
         )
         camera_id = (
-            request.data.get("camera_id")
-            if isinstance(request.data, dict)
-            else None
+            source.get("camera_id") if isinstance(source, dict) else None
         )
+
+        if settings.DEBUG:
+            logger.debug(
+                "Incoming detection event (sensitive values excluded): %s",
+                self._safe_event_summary(request.data),
+            )
 
         serializer = DetectionEventSerializer(data=request.data)
         if not serializer.is_valid():
@@ -50,6 +77,12 @@ class DetectionEventView(APIView):
                     "reason_code": reason_code,
                 },
             )
+            if settings.DEBUG:
+                logger.debug(
+                    "Detection validation details: reason_code=%s errors=%s",
+                    reason_code,
+                    self._safe_validation_errors(serializer.errors),
+                )
             return Response(
                 {"detail": "event rejected", "reason_code": reason_code},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -82,6 +115,33 @@ class DetectionEventView(APIView):
             )
 
         if not created:
+            if any(
+                getattr(event, field) != data[field]
+                for field in (
+                    "schema_version",
+                    "camera_id",
+                    "timestamp",
+                    "plate",
+                    "valid",
+                    "confidence",
+                )
+            ):
+                logger.warning(
+                    "Conflicting detection payload for existing read_id",
+                    extra={
+                        "read_id": self._safe_identifier(event.read_id),
+                        "reason_code": "idempotency_conflict",
+                    },
+                )
+                return Response(
+                    {"detail": "read_id already exists with different event data"},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if settings.DEBUG:
+                logger.debug(
+                    "Detection event is an idempotent duplicate: read_id=%s",
+                    self._safe_identifier(event.read_id),
+                )
             return Response(
                 {"detail": "event already received", "read_id": event.read_id},
                 status=status.HTTP_200_OK,
@@ -95,4 +155,60 @@ class DetectionEventView(APIView):
     def _safe_identifier(value):
         if not isinstance(value, str):
             return ""
-        return value[:128]
+        return "".join(character for character in value if character.isprintable())[:128]
+
+    @classmethod
+    def _safe_event_summary(cls, data):
+        if not isinstance(data, dict):
+            return {"body_type": type(data).__name__}
+
+        source = data
+        if isinstance(data.get("read"), dict):
+            source = data["read"]
+
+        timestamp = (
+            data.get("wall_time")
+            or data.get("timestamp")
+            or data.get("ts")
+        )
+        if not isinstance(timestamp, str):
+            timestamp = ""
+
+        confidence = source.get("confidence")
+        if isinstance(confidence, (int, float)):
+            confidence_summary = str(confidence)[:16]
+        elif isinstance(confidence, str) and re.fullmatch(
+            r"-?\d+(?:\.\d+)?",
+            confidence,
+        ):
+            confidence_summary = confidence[:16]
+        else:
+            confidence_summary = "invalid_or_missing"
+
+        return {
+            "type": cls._safe_identifier(data.get("type")),
+            "schema_version": data.get("schema_version"),
+            "source_id": cls._safe_identifier(data.get("source_id")),
+            "camera_id": cls._safe_identifier(source.get("camera_id")),
+            "read_id": cls._safe_identifier(source.get("read_id")),
+            "timestamp": cls._safe_identifier(timestamp),
+            "valid": source.get("valid")
+            if isinstance(source.get("valid"), bool)
+            else "invalid_or_missing",
+            "confidence": confidence_summary,
+            "plate_present": "plate" in source,
+            "payload_keys": sorted(data.get("payload", {}).keys())
+            if isinstance(data.get("payload"), dict)
+            else [],
+        }
+
+    @classmethod
+    def _safe_validation_errors(cls, errors):
+        if isinstance(errors, dict):
+            return {
+                str(field): cls._safe_validation_errors(details)
+                for field, details in errors.items()
+            }
+        if isinstance(errors, (list, tuple)):
+            return [cls._safe_validation_errors(detail) for detail in errors]
+        return getattr(errors, "code", "invalid")

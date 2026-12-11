@@ -1,9 +1,14 @@
 from rest_framework import viewsets
 
-from .models import Plate
-from .serializers import PlateSerializer
+from .models import ListVehicles, Vehicle
+from .serializers import ListVehiclesSerializer, VehicleSerializer
 
 
-class PlateViewSet(viewsets.ModelViewSet):
-    queryset = Plate.objects.all()
-    serializer_class = PlateSerializer
+class VehicleViewSet(viewsets.ModelViewSet):
+    queryset = Vehicle.objects.all()
+    serializer_class = VehicleSerializer
+
+
+class ListVehiclesViewSet(viewsets.ModelViewSet):
+    queryset = ListVehicles.objects.prefetch_related("vehicles").all()
+    serializer_class = ListVehiclesSerializer

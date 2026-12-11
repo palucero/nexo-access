@@ -1,0 +1,35 @@
+{% extends "console/base.html" %}
+
+{% block title %}Reglas · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">AUTOMATIZACIÓN</p><h1>Reglas de acceso</h1><p class="muted">Relaciona una lista, un actuador y una acción.</p></div>
+    <a class="button primary" href="{% url 'console:rule-create' %}">Nueva regla</a>
+  </div>
+  <section class="panel">
+    {% if rules %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Lista</th><th>Actuador</th><th>Acción</th><th>Confianza mínima</th><th>Ejecución</th><th>Estado</th><th></th></tr></thead>
+          <tbody>
+            {% for rule in rules %}
+              <tr>
+                <td>{{ rule.vehicle_list.name }}</td><td>{{ rule.actuator.name }}</td>
+                <td>{{ rule.action.name }}</td><td>{{ rule.min_confidence }}</td>
+                <td>{% if rule.run_immediately %}<span class="pill warning">Automática</span>{% else %}<span class="pill">Manual</span>{% endif %}</td>
+                <td>{% if rule.active %}<span class="pill success">Activa</span>{% else %}<span class="pill muted-pill">Inactiva</span>{% endif %}</td>
+                <td class="row-actions">
+                  <a href="{% url 'console:rule-edit' rule.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:rule-delete' rule.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay reglas configuradas.</p>
+    {% endif %}
+  </section>
+{% endblock %}

@@ -1,0 +1,34 @@
+{% extends "console/base.html" %}
+
+{% block title %}Vehículos · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">WHITELIST</p><h1>Vehículos</h1><p class="muted">Las patentes se normalizan al guardarse.</p></div>
+    <a class="button primary" href="{% url 'console:vehicle-create' %}">Nuevo vehículo</a>
+  </div>
+  <section class="panel">
+    {% if vehicles %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Patente</th><th>Marca</th><th>Modelo</th><th>Color</th><th>Estado</th><th></th></tr></thead>
+          <tbody>
+            {% for vehicle in vehicles %}
+              <tr>
+                <td class="mono">{{ vehicle.plate }}</td><td>{{ vehicle.make|default:"—" }}</td>
+                <td>{{ vehicle.model|default:"—" }}</td><td>{{ vehicle.color|default:"—" }}</td>
+                <td>{% if vehicle.active %}<span class="pill success">Activo</span>{% else %}<span class="pill muted-pill">Inactivo</span>{% endif %}</td>
+                <td class="row-actions">
+                  <a href="{% url 'console:vehicle-edit' vehicle.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:vehicle-delete' vehicle.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay vehículos. Crea uno para empezar.</p>
+    {% endif %}
+  </section>
+{% endblock %}

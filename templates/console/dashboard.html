@@ -1,0 +1,96 @@
+{% extends "console/base.html" %}
+
+{% block title %}Inicio · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div>
+      <p class="eyebrow">OPERACIÓN</p>
+      <h1>Panel principal</h1>
+      <p class="muted">Administra vehículos y reglas de acceso.</p>
+    </div>
+  </div>
+
+  <section class="cards" aria-label="Resumen">
+    <a class="metric-card" href="{% url 'console:vehicle-list' %}">
+      <span class="metric-label">Vehículos</span>
+      <strong>{{ vehicle_count }}</strong>
+    </a>
+    <a class="metric-card" href="{% url 'console:list-list' %}">
+      <span class="metric-label">Listas</span>
+      <strong>{{ list_count }}</strong>
+    </a>
+    <a class="metric-card" href="{% url 'console:rule-list' %}">
+      <span class="metric-label">Reglas activas</span>
+      <strong>{{ active_rule_count }}<small> / {{ rule_count }}</small></strong>
+    </a>
+    <a class="metric-card" href="/api/actuators/">
+      <span class="metric-label">Actuadores activos</span>
+      <strong>{{ actuator_count }}</strong>
+    </a>
+  </section>
+
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <h2>Configuración</h2>
+        <p class="muted">Sigue el orden recomendado para crear una regla.</p>
+      </div>
+    </div>
+    <div class="quick-links">
+      <a class="quick-link" href="{% url 'console:vehicle-create' %}">
+        <span class="step">1</span><span><strong>Crear vehículo</strong><small>Patente y datos opcionales</small></span>
+      </a>
+      <a class="quick-link" href="{% url 'console:list-create' %}">
+        <span class="step">2</span><span><strong>Crear lista</strong><small>Selecciona los vehículos</small></span>
+      </a>
+      <a class="quick-link" href="{% url 'console:rule-create' %}">
+        <span class="step">3</span><span><strong>Crear regla</strong><small>Lista, actuador y acción</small></span>
+      </a>
+    </div>
+  </section>
+
+  <section class="cards status-cards">
+    <div class="metric-card status-card">
+      <span class="metric-label">Acciones pendientes</span>
+      <strong>{{ pending_count }}</strong>
+    </div>
+    <div class="metric-card status-card">
+      <span class="metric-label">Acciones fallidas</span>
+      <strong>{{ failed_count }}</strong>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="section-heading">
+      <div>
+        <h2>Detecciones recientes</h2>
+      </div>
+    </div>
+    {% if recent_events %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Recibida</th><th>Cámara</th><th>Patente</th><th>Válida</th><th>Confianza</th><th>Marca</th><th>Modelo</th><th>Color</th></tr>
+          </thead>
+          <tbody>
+            {% for event in recent_events %}
+              <tr>
+                <td>{{ event.received_at|date:"Y-m-d H:i:s" }}</td>
+                <td>{{ event.camera_id }}</td>
+                <td class="mono">{{ event.plate }}</td>
+                <td>{% if event.valid %}<span class="pill success">Sí</span>{% else %}<span class="pill muted-pill">No</span>{% endif %}</td>
+                <td>{{ event.confidence }}</td>
+                <td>{{ event.make|default:"—" }}</td>
+                <td>{{ event.model|default:"—" }}</td>
+                <td>{{ event.color|default:"—" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">Todavía no hay detecciones recibidas.</p>
+    {% endif %}
+  </section>
+{% endblock %}

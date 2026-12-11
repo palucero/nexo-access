@@ -1,12 +1,21 @@
 from rest_framework import serializers
 
-from .models import Plate, normalize_plate
+from .models import ListVehicles, Vehicle, normalize_plate
 
 
-class PlateSerializer(serializers.ModelSerializer):
+class VehicleSerializer(serializers.ModelSerializer):
     class Meta:
-        model = Plate
-        fields = ["id", "plate", "active", "created_at", "updated_at"]
+        model = Vehicle
+        fields = [
+            "id",
+            "plate",
+            "make",
+            "model",
+            "color",
+            "active",
+            "created_at",
+            "updated_at",
+        ]
         read_only_fields = ["id", "created_at", "updated_at"]
 
     def validate_plate(self, value):
@@ -16,3 +25,10 @@ class PlateSerializer(serializers.ModelSerializer):
         if len(normalized) > 15:
             raise serializers.ValidationError("plate exceeds the maximum length")
         return normalized
+
+
+class ListVehiclesSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ListVehicles
+        fields = ["id", "name", "vehicles"]
+        read_only_fields = ["id"]

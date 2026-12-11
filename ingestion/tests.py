@@ -1,10 +1,14 @@
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
 from django.test import override_settings
 from rest_framework.test import APITestCase
 
 from actuators.models import Actuator, TasmotaAction
 from audit.models import ActivationAudit, OutboxItem
 from .models import DetectionEvent, RejectedDetection
-from plates.models import Plate
+from .serializers import wall_time_to_argentina
+from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 
 
@@ -21,6 +25,24 @@ class DetectionEventViewTests(APITestCase):
             "plate": " ab-123 cd ",
             "valid": True,
             "confidence": "0.9876",
+        }
+
+    def valid_envelope(self, read_id="read-envelope"):
+        return {
+            "schema_version": 1,
+            "type": "plate_read",
+            "source_id": "camera-01",
+            "ts": "2026-12-01T22:42:39.435Z",
+            "wall_time": "2026-12-01T22:42:39.435Z",
+            "read": {
+                "schema_version": 1,
+                "camera_id": "camera-01",
+                "read_id": read_id,
+                "plate": " ab-123 cd ",
+                "valid": True,
+                "confidence": "0.9876",
+            },
+            "payload": {},
         }
 
     def auth_headers(self):
@@ -57,6 +79,136 @@ class DetectionEventViewTests(APITestCase):
         self.assertEqual(first.status_code, 202)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(DetectionEvent.objects.filter(read_id="read-001").count(), 1)
+
+    def test_conflicting_payload_for_duplicate_read_id_returns_conflict(self):
+        first_payload = self.valid_payload()
+        second_payload = self.valid_payload()
+        second_payload["plate"] = "XY 987 ZT"
+
+        first = self.client.post(
+            self.url,
+            first_payload,
+            format="json",
+            **self.auth_headers(),
+        )
+        second = self.client.post(
+            self.url,
+            second_payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(second.status_code, 409)
+        event = DetectionEvent.objects.get(read_id="read-001")
+        self.assertEqual(event.plate, "AB123CD")
+        self.assertEqual(DetectionEvent.objects.count(), 1)
+
+    def test_accepts_envelope_and_converts_wall_time_to_argentina(self):
+        self.assertEqual(
+            wall_time_to_argentina("2026-12-01T22:42:39.435Z"),
+            "2026-12-01T19:42:39.435",
+        )
+
+        response = self.client.post(
+            self.url,
+            self.valid_envelope(),
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 202)
+        event = DetectionEvent.objects.get(read_id="read-envelope")
+        argentina_time = event.timestamp.astimezone(
+            ZoneInfo("America/Argentina/Buenos_Aires")
+        )
+        self.assertEqual(
+            argentina_time.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3],
+            "2026-12-01T19:42:39.435",
+        )
+        self.assertEqual(event.camera_id, "camera-01")
+        self.assertEqual(event.plate, "AB123CD")
+
+    def test_duplicate_envelope_read_id_is_idempotent(self):
+        payload = self.valid_envelope()
+        first = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+        second = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(first.status_code, 202)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(
+            DetectionEvent.objects.filter(read_id="read-envelope").count(),
+            1,
+        )
+
+    def test_rejects_envelope_when_camera_does_not_match_source(self):
+        payload = self.valid_envelope()
+        payload["read"]["camera_id"] = "camera-02"
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(DetectionEvent.objects.exists())
+
+    def test_rejects_envelope_wall_time_without_utc_z(self):
+        payload = self.valid_envelope()
+        payload["wall_time"] = "2026-12-01T22:42:39.435+00:00"
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(DetectionEvent.objects.exists())
+
+    def test_ignores_non_read_envelope_events_without_side_effects(self):
+        for event_type in (
+            "plate_session_closed",
+            "camera_up",
+            "camera_down",
+        ):
+            with self.subTest(event_type=event_type):
+                response = self.client.post(
+                    self.url,
+                    {"type": event_type},
+                    format="json",
+                    **self.auth_headers(),
+                )
+                self.assertEqual(response.status_code, 200)
+
+        self.assertFalse(DetectionEvent.objects.exists())
+        self.assertFalse(RejectedDetection.objects.exists())
+        self.assertFalse(OutboxItem.objects.exists())
+        self.assertFalse(ActivationAudit.objects.exists())
+
+    def test_ignored_non_read_event_still_requires_bearer_authentication(self):
+        response = self.client.post(
+            self.url,
+            {"type": "camera_up"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(DetectionEvent.objects.exists())
+        self.assertFalse(RejectedDetection.objects.exists())
 
     def test_rejects_missing_or_invalid_bearer(self):
         response = self.client.post(
@@ -100,6 +252,27 @@ class DetectionEventViewTests(APITestCase):
         self.assertEqual(response.data["reason_code"], "invalid_timestamp")
         self.assertFalse(DetectionEvent.objects.exists())
 
+    @override_settings(DEBUG=True)
+    def test_local_rejection_log_has_safe_event_details(self):
+        payload = self.valid_payload(read_id="read-local-log")
+        payload["timestamp"] = "invalid-timestamp"
+
+        with self.assertLogs("ingestion.views", level="DEBUG") as log_context:
+            response = self.client.post(
+                self.url,
+                payload,
+                format="json",
+                **self.auth_headers(),
+            )
+
+        log_output = "\n".join(log_context.output)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("read-local-log", log_output)
+        self.assertIn("invalid-timestamp", log_output)
+        self.assertIn("plate_present", log_output)
+        self.assertNotIn("ab-123 cd", log_output)
+        self.assertNotIn("test-integration-token", log_output)
+
     def test_rejects_confidence_outside_zero_to_one(self):
         payload = self.valid_payload(read_id="read-confidence")
         payload["confidence"] = "1.0001"
@@ -114,8 +287,39 @@ class DetectionEventViewTests(APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertFalse(DetectionEvent.objects.exists())
 
+    def test_rounds_high_precision_confidence_half_up(self):
+        payload = self.valid_payload(read_id="read-precision")
+        payload["confidence"] = "0.99977997938791"
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 202)
+        event = DetectionEvent.objects.get(read_id="read-precision")
+        self.assertEqual(event.confidence, Decimal("0.9998"))
+
+    def test_rejects_confidence_above_one_before_rounding(self):
+        payload = self.valid_payload(read_id="read-over-one")
+        payload["confidence"] = "1.00001"
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(DetectionEvent.objects.exists())
+
     def test_matching_rule_schedules_exactly_one_outbox_item(self):
-        plate = Plate.objects.create(plate="AB123CD")
+        vehicle = Vehicle.objects.create(plate="AB123CD")
+        vehicle_list = ListVehicles.objects.create(name="Lista de ingreso")
+        vehicle_list.vehicles.add(vehicle)
         actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
         action = TasmotaAction.objects.create(
             actuator=actuator,
@@ -123,7 +327,7 @@ class DetectionEventViewTests(APITestCase):
             command="Power ON",
         )
         ActivationRule.objects.create(
-            plate=plate,
+            vehicle_list=vehicle_list,
             actuator=actuator,
             action=action,
             min_confidence="0.8000",

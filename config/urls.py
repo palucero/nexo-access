@@ -19,8 +19,10 @@ from django.urls import include, path
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path("", include(("config.console_urls", "console"), namespace="console")),
     path("api/", include("ingestion.urls")),
-    path("api/plates/", include("plates.urls")),
+    path("api/vehicles/", include("plates.urls")),
+    path("api/list-vehicles/", include("plates.list_urls")),
     path("api/actuators/", include("actuators.urls")),
     path("api/rules/", include("rules.urls")),
 ]

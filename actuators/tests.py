@@ -123,12 +123,187 @@ class ActuatorCrudTests(APITestCase):
         action.refresh_from_db()
         self.assertEqual(action.actuator_id, actuator.id)
 
-    def test_actuator_list_page_links_to_action_creation(self):
+    def test_actuator_html_list_renders_crud_table_and_masks_password(self):
+        actuator = Actuator.objects.create(
+            name="Porton",
+            ip="192.168.1.43",
+            user="admin",
+            password="secret-device-password",
+        )
+        TasmotaAction.objects.create(
+            actuator=actuator,
+            name="Encender",
+            command="Power ON",
+        )
+        self.client.force_login(self.user)
+
         response = self.client.get(
             "/api/actuators/",
             HTTP_ACCEPT="text/html",
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Nuevo actuador")
+        self.assertContains(response, "Porton")
+        self.assertContains(response, "Acciones configuradas")
+        self.assertContains(response, "********")
+        self.assertContains(response, "Encender")
+        self.assertContains(
+            response,
+            f'href="/console/actuators/{actuator.id}/edit/"',
+        )
+        self.assertContains(
+            response,
+            f'href="/console/actuators/{actuator.id}/delete/"',
+        )
         self.assertContains(response, 'href="/api/actuators/actions/"')
-        self.assertContains(response, "Crear Action")
+        self.assertNotContains(response, "secret-device-password")
+
+    def test_action_html_list_renders_crud_table_and_shared_navigation(self):
+        actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        action = TasmotaAction.objects.create(
+            actuator=actuator,
+            name="Encender",
+            command="Power ON",
+        )
+        self.client.force_login(self.user)
+
+        response = self.client.get(
+            "/api/actuators/actions/",
+            HTTP_ACCEPT="text/html",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "<h1>Acciones</h1>")
+        self.assertContains(response, "Nueva acción")
+        self.assertContains(response, "Power ON")
+        self.assertContains(response, "Porton")
+        self.assertContains(response, f'href="/console/actions/{action.id}/edit/"')
+        self.assertContains(
+            response,
+            f'href="/console/actions/{action.id}/delete/"',
+        )
+        self.assertContains(response, "Nexo Access")
+        self.assertContains(response, 'href="/api/actuators/">Actuadores</a>')
+        self.assertContains(response, 'href="/console/rules/">Reglas</a>')
+
+    def test_action_detail_browsable_page_uses_spanish_name(self):
+        action = TasmotaAction.objects.create(
+            name="Encender",
+            command="Power ON",
+        )
+
+        response = self.client.get(
+            f"/api/actuators/actions/{action.id}/",
+            HTTP_ACCEPT="text/html",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "<h1>Acciones</h1>")
+
+    def test_json_accept_header_keeps_actuator_api_response(self):
+        for accept_header in ("application/json", "*/*"):
+            with self.subTest(accept=accept_header):
+                response = self.client.get(
+                    "/api/actuators/",
+                    HTTP_ACCEPT=accept_header,
+                )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertIsInstance(response.data, list)
+
+    def test_console_creates_actuator_and_action(self):
+        self.client.force_login(self.user)
+
+        actuator_response = self.client.post(
+            "/console/actuators/new/",
+            {
+                "name": "Porton",
+                "ip": "192.168.1.43",
+                "user": "admin",
+                "password": "device-password",
+                "active": "on",
+            },
+        )
+        actuator = Actuator.objects.get(name="Porton")
+        action_response = self.client.post(
+            "/console/actions/new/",
+            {
+                "actuator": str(actuator.id),
+                "name": "Encender",
+                "command": "Power ON",
+            },
+        )
+
+        self.assertRedirects(actuator_response, "/console/actuators/")
+        self.assertRedirects(action_response, "/console/actions/")
+        actuator.refresh_from_db()
+        self.assertEqual(actuator.password, "device-password")
+        self.assertTrue(
+            TasmotaAction.objects.filter(
+                actuator=actuator,
+                name="Encender",
+                command="Power ON",
+            ).exists()
+        )
+
+    def test_console_rejects_line_breaks_in_action_commands(self):
+        actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        self.client.force_login(self.user)
+
+        response = self.client.post(
+            "/console/actions/new/",
+            {
+                "actuator": str(actuator.id),
+                "name": "Comando inválido",
+                "command": "Power ON\nPower OFF",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "El comando no puede contener saltos de línea.")
+        self.assertFalse(TasmotaAction.objects.exists())
+
+    def test_blank_password_preserves_secret_and_explicit_checkbox_clears_it(self):
+        actuator = Actuator.objects.create(
+            name="Porton",
+            ip="192.168.1.43",
+            password="secret-device-password",
+        )
+        self.client.force_login(self.user)
+        edit_url = f"/console/actuators/{actuator.id}/edit/"
+
+        edit_page = self.client.get(edit_url)
+        self.assertContains(edit_page, "********")
+        self.assertNotContains(edit_page, "secret-device-password")
+
+        response = self.client.post(
+            edit_url,
+            {
+                "name": actuator.name,
+                "ip": actuator.ip,
+                "user": "",
+                "password": "",
+                "active": "on",
+            },
+        )
+
+        self.assertRedirects(response, "/console/actuators/")
+        actuator.refresh_from_db()
+        self.assertEqual(actuator.password, "secret-device-password")
+
+        response = self.client.post(
+            edit_url,
+            {
+                "name": actuator.name,
+                "ip": actuator.ip,
+                "user": "",
+                "password": "",
+                "clear_password": "on",
+                "active": "on",
+            },
+        )
+
+        self.assertRedirects(response, "/console/actuators/")
+        actuator.refresh_from_db()
+        self.assertEqual(actuator.password, "")

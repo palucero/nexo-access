@@ -1,0 +1,45 @@
+{% extends "console/base.html" %}
+
+{% block title %}Actuadores · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">DISPOSITIVOS</p><h1>Actuadores</h1><p class="muted">Administra conexiones y acciones de los dispositivos.</p></div>
+    <a class="button primary" href="{% url 'console:actuator-create' %}">Nuevo actuador</a>
+  </div>
+  <section class="panel">
+    {% if actuators %}
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Nombre</th><th>IP</th><th>Usuario</th><th>Contraseña</th><th>Acciones configuradas</th><th>Estado</th><th>Acciones</th></tr>
+          </thead>
+          <tbody>
+            {% for actuator in actuators %}
+              <tr>
+                <td><strong>{{ actuator.name }}</strong></td>
+                <td class="mono">{{ actuator.ip }}</td>
+                <td>{{ actuator.user|default:"—" }}</td>
+                <td>{% if actuator.password %}<span class="mono">********</span>{% else %}<span class="muted">Sin configurar</span>{% endif %}</td>
+                <td>
+                  {% for action in actuator.actions.all %}
+                    <span class="pill">{{ action.name }}</span>
+                  {% empty %}
+                    <span class="muted">Sin acciones</span>
+                  {% endfor %}
+                </td>
+                <td>{% if actuator.active %}<span class="pill success">Activo</span>{% else %}<span class="pill muted-pill">Inactivo</span>{% endif %}</td>
+                <td class="row-actions">
+                  <a href="{% url 'console:actuator-edit' actuator.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:actuator-delete' actuator.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay actuadores registrados.</p>
+    {% endif %}
+  </section>
+{% endblock %}

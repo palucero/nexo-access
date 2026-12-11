@@ -1,4 +1,4 @@
-# Nexo Acceso
+# Nexo Access
 
 Aplicacion Django/DRF separada para gestionar patentes, recibir detecciones,
 administrar actuadores Tasmota y ejecutar reglas de acceso.
@@ -33,7 +33,7 @@ administrar actuadores Tasmota y ejecutar reglas de acceso.
    python manage.py runserver
    ```
 
-Los secretos no deben almacenarse en el repositorio. Nexo Acceso no accede a
+Los secretos no deben almacenarse en el repositorio. Nexo Access no accede a
 ninguna base de datos de `plate-recognition`.
 
 ## Recepcion de detecciones
@@ -60,21 +60,76 @@ aceptado para un evento es:
 }
 ```
 
+Tambien se acepta el sobre emitido por `event_to_dict`:
+
+```json
+{
+  "schema_version": 1,
+  "type": "plate_read",
+  "source_id": "camera-01",
+  "ts": "2026-12-01T22:42:39.435Z",
+  "wall_time": "2026-12-01T22:42:39.435Z",
+  "read": {
+    "schema_version": 1,
+    "camera_id": "camera-01",
+    "read_id": "lectura-unica",
+    "plate": "AB 123 CD",
+    "valid": true,
+    "confidence": 0.9876
+  },
+  "payload": {}
+}
+```
+
+En el sobre, los datos de lectura se toman de `read`; `read.camera_id` debe
+coincidir con `source_id`. El timestamp persistido se toma de `wall_time`,
+convertido de UTC a `America/Argentina/Buenos_Aires` y representado sin zona
+como `YYYY-MM-DDTHH:mm:ss.sss`; Nexo interpreta ese valor en la zona argentina
+antes de persistirlo. El formato plano anterior sigue aceptado.
+
 `read_id` es la clave de idempotencia. `plate` se normaliza a mayusculas,
-eliminando espacios y separadores. Los eventos rechazados no registran la
-patente ni credenciales.
+eliminando espacios y separadores. Los eventos `plate_session_closed`,
+`camera_up` y `camera_down` se aceptan e ignoran sin persistencia ni
+evaluacion de reglas. La autenticacion Bearer tambien es obligatoria para
+estos eventos. Los eventos rechazados no registran la patente ni credenciales.
+`confidence` debe estar entre 0 y 1; antes de persistir y evaluar reglas se
+redondea a cuatro decimales usando `ROUND_HALF_UP`.
+Con `DJANGO_DEBUG=true`, el logger `ingestion.views` muestra campos seguros del
+evento y códigos de validación. No imprime el contenido de la patente, del campo
+`payload` ni credenciales. Mantenga `DJANGO_DEBUG=false` fuera del entorno local.
+
+La respuesta `202` confirma una nueva detección persistida; `200` confirma un
+`read_id` ya recibido, y `409` indica que se reutilizó un `read_id` con datos
+diferentes. El emisor conserva los eventos en una cola SQLite duradera y
+reintenta hasta obtener una respuesta exitosa; por eso los duplicados son
+esperables y seguros. En producción, publique este endpoint detrás de HTTPS y
+configure el mismo token Bearer en ambos servicios. No exponga el servidor de
+desarrollo ni use HTTP fuera de loopback.
 
 ## CRUD de patentes, actuadores y reglas
 
-- `/api/plates/` administra la whitelist. Las patentes se normalizan a
-  mayusculas y eliminan espacios y separadores.
+- `/api/vehicles/` administra vehículos de la whitelist. `plate` se normaliza
+  a mayúsculas y elimina espacios y separadores; `make`, `model` y `color` son
+  opcionales.
+- `/api/list-vehicles/` administra colecciones nombradas de vehículos. Cada
+  regla referencia una colección y se activa si la patente detectada pertenece
+  a ella.
 - `/api/actuators/` administra actuadores Tasmota y sus acciones configurables.
-  `password` se cifra en reposo y no se devuelve en respuestas.
-- `/api/rules/` relaciona una patente, un actuador y una accion, con un umbral
-  minimo de confianza configurable.
+  `password` se cifra en reposo y no se devuelve en respuestas. En navegador,
+  esta ruta muestra la tabla de actuadores con acciones de edición y eliminación;
+  la contraseña se representa como `********`. Al editar, dejar el campo vacío
+  conserva la contraseña y una casilla explícita permite quitarla.
+- `/api/rules/` relaciona una colección de vehículos, un actuador y una acción,
+  con un umbral mínimo de confianza configurable.
 - `/api/actuators/actions/` ofrece CRUD independiente de las acciones Tasmota,
   y permite crear acciones sin asignar un actuador para vincularlas despues.
-  La pagina `/api/actuators/` incluye un boton para abrir este CRUD.
+  En navegador muestra una tabla con opciones para crear, editar y eliminar.
+  Las rutas `/console/actuators/` y `/console/actions/` contienen los formularios
+  de gestión; las respuestas JSON de ambas rutas API no cambian.
+- `runImmediately` pertenece a la regla y por defecto es `true`. Con `false`,
+  las acciones coincidentes permanecen pendientes para su procesamiento
+  manual. Las reglas existentes heredarán el valor de `runImmediately` de la
+  acción que tenían asociada.
 
 Las IP de actuadores deben pertenecer a una red privada o local. La accion
 seleccionada debe pertenecer al actuador indicado.
@@ -89,7 +144,20 @@ las entradas pendientes sin activar hardware desde las pruebas:
 python manage.py process_outbox --limit 100
 ```
 
+Para despachar continuamente y sin confirmacion las acciones con
+`runImmediately=true`, mantenga este worker ejecutandose en un proceso
+separado del servidor web:
+
+```powershell
+python manage.py process_outbox --watch
+```
+
 Cada entrada tiene estado pendiente, procesando, enviada o fallida. El worker
 usa un timeout de 3 segundos y no repite automaticamente comandos no
 idempotentes ante fallos de red. Las auditorias identifican la lectura y la
 regla evaluada, pero no contienen la patente completa ni credenciales.
+En desarrollo (`DJANGO_DEBUG=true`), el worker registra `read_id`, IDs y nombre
+de accion, plantilla de URL con todos sus valores redactados y codigo HTTP/
+tamaño declarado de la respuesta. No registra la URL ejecutable ni el cuerpo
+de respuesta del dispositivo. Estos mensajes se generan al ejecutar
+`process_outbox`.
