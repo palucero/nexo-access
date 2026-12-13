@@ -21,6 +21,11 @@ urlpatterns = [
         views.dashboard_recent_events,
         name="recent-events",
     ),
+    path(
+        "console/recent-events/<int:event_id>/images/<str:kind>/",
+        views.detection_image,
+        name="detection-image",
+    ),
     path("console/vehicles/", views.vehicle_list, name="vehicle-list"),
     path(
         "console/recent-events/<int:event_id>/rules/<int:rule_id>/execute/",

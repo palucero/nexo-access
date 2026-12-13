@@ -1,10 +1,14 @@
 from collections import defaultdict
+from pathlib import Path, PureWindowsPath
+import re
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
+from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -214,6 +218,49 @@ def dashboard_recent_events(request):
         "console/_recent_events.html",
         _recent_events_context(),
     )
+
+
+@staff_member_required(login_url="/admin/login/")
+def detection_image(request, event_id, kind):
+    suffixes = {"plate": ("_plate.png", "image/png"), "vehicle": ("_vehicle.jpg", "image/jpeg")}
+    if kind not in suffixes:
+        raise Http404
+    event = get_object_or_404(DetectionEvent, pk=event_id)
+    suffix, content_type = suffixes[kind]
+    root = Path(settings.DETECTION_IMAGES_ROOT).resolve()
+    uri = getattr(event, f"{kind}_image_uri")
+    filename = f"{event.read_id}{suffix}"
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", event.read_id):
+        raise Http404
+
+    if uri:
+        normalized = uri.replace("\\", "/")
+        path = Path(normalized)
+        if not path.is_absolute() and not PureWindowsPath(uri).is_absolute():
+            if normalized.startswith("data/images/"):
+                normalized = normalized[len("data/images/"):]
+            path = root / normalized
+        path = path.resolve()
+        if not path.is_relative_to(root) or path.name != filename:
+            raise Http404
+    else:
+        # Older events did not persist URIs; locate their unique read ID on demand.
+        matches = [p for p in root.rglob(filename) if p.resolve().is_relative_to(root) and p.is_file()]
+        if len(matches) != 1:
+            raise Http404
+        path = matches[0]
+
+    try:
+        response = FileResponse(
+            path.open("rb"),
+            content_type=content_type,
+            as_attachment=request.GET.get("download") == "1",
+        )
+    except (FileNotFoundError, IsADirectoryError):
+        raise Http404 from None
+    response["X-Content-Type-Options"] = "nosniff"
+    response["Cache-Control"] = "private, no-store"
+    return response
 
 
 @staff_member_required(login_url="/admin/login/")

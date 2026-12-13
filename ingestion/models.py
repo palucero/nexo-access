@@ -22,6 +22,8 @@ class DetectionEvent(models.Model):
     plate = models.CharField(max_length=15)
     valid = models.BooleanField()
     confidence = models.DecimalField(max_digits=5, decimal_places=4)
+    plate_image_uri = models.CharField(max_length=1024, blank=True)
+    vehicle_image_uri = models.CharField(max_length=1024, blank=True)
     received_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

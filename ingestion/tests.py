@@ -60,6 +60,22 @@ class DetectionEventViewTests(APITestCase):
         event = DetectionEvent.objects.get(read_id="read-001")
         self.assertEqual(event.plate, "AB123CD")
 
+    def test_persists_image_uris_from_envelope_and_flat_event(self):
+        envelope = self.valid_envelope()
+        envelope["read"]["plate_image_uri"] = "2026/12/11/camera-01/read-envelope_plate.png"
+        envelope["read"]["vehicle_image_uri"] = "2026/12/11/camera-01/read-envelope_vehicle.jpg"
+        flat = self.valid_payload()
+        flat["plate_image_uri"] = r"data\images\2026\12\11\camera-01\read-001_plate.png"
+
+        for payload in (envelope, flat):
+            response = self.client.post(self.url, payload, format="json", **self.auth_headers())
+            self.assertEqual(response.status_code, 202)
+
+        event = DetectionEvent.objects.get(read_id="read-envelope")
+        self.assertEqual(event.plate_image_uri, envelope["read"]["plate_image_uri"])
+        self.assertEqual(event.vehicle_image_uri, envelope["read"]["vehicle_image_uri"])
+        self.assertEqual(DetectionEvent.objects.get(read_id="read-001").plate_image_uri, flat["plate_image_uri"])
+
     def test_duplicate_read_id_is_idempotent(self):
         payload = self.valid_payload()
 

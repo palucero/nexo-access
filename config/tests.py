@@ -1,7 +1,9 @@
 from unittest.mock import patch
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from actuators.models import Actuator, TasmotaAction
@@ -178,6 +180,56 @@ class RecentEventsTableTests(TestCase):
         self.assertContains(response, "<strong>Marca:</strong> Ford")
         self.assertContains(response, "<strong>Modelo:</strong> Ka")
         self.assertContains(response, "<strong>Color:</strong> Rojo")
+
+    def test_event_images_are_served_from_configured_root(self):
+        event = self.create_event()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_dir = root / "2026" / "12" / "11" / "camera-01"
+            image_dir.mkdir(parents=True)
+            image = image_dir / f"{event.read_id}_plate.png"
+            image.write_bytes(b"plate image")
+            event.plate_image_uri = rf"data\images\2026\12\11\camera-01\{image.name}"
+            event.save()
+            with override_settings(DETECTION_IMAGES_ROOT=root):
+                table = self.client.get("/console/recent-events/")
+                self.assertContains(table, f"/console/recent-events/{event.id}/images/plate/")
+                response = self.client.get(f"/console/recent-events/{event.id}/images/plate/")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(b"".join(response.streaming_content), b"plate image")
+                self.assertEqual(response["Content-Type"], "image/png")
+                download = self.client.get(f"/console/recent-events/{event.id}/images/plate/?download=1")
+                self.assertEqual(b"".join(download.streaming_content), image.read_bytes())
+                self.assertEqual(download["Content-Disposition"], f'attachment; filename="{image.name}"')
+                self.assertEqual(self.client.get(f"/console/recent-events/{event.id}/images/vehicle/").status_code, 404)
+
+    def test_legacy_image_lookup_and_invalid_paths(self):
+        event = self.create_event()
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "images"
+            image_dir = root / "2026" / "12" / "11" / "camera-01"
+            image_dir.mkdir(parents=True)
+            image = image_dir / f"{event.read_id}_vehicle.jpg"
+            image.write_bytes(b"vehicle image")
+            url = f"/console/recent-events/{event.id}/images/vehicle/"
+            with override_settings(DETECTION_IMAGES_ROOT=root):
+                response = self.client.get(url)
+                self.assertEqual(b"".join(response.streaming_content), b"vehicle image")
+                event.vehicle_image_uri = f"../{image.name}"
+                event.save()
+                self.assertEqual(self.client.get(url).status_code, 404)
+                event.vehicle_image_uri = str(image)
+                event.save()
+                response = self.client.get(url)
+                self.assertEqual(b"".join(response.streaming_content), b"vehicle image")
+                event.vehicle_image_uri = ""
+                event.save()
+                duplicate = root / "other" / image.name
+                duplicate.parent.mkdir()
+                duplicate.write_bytes(b"other image")
+                self.assertEqual(self.client.get(url).status_code, 404)
+                self.client.logout()
+                self.assertEqual(self.client.get(url).status_code, 302)
 
     def test_unknown_plate_has_no_popup_or_list(self):
         self.create_event(plate="ZZ999ZZ")

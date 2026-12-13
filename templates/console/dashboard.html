@@ -62,18 +62,100 @@
   </section>
 
   {% include "console/_recent_events.html" %}
+  <dialog id="detection-images" class="image-dialog" aria-labelledby="detection-images-title">
+    <div class="image-dialog-heading">
+      <div>
+        <p class="eyebrow">DETECCIÓN</p>
+        <h2 id="detection-images-title">Imágenes de la detección</h2>
+        <p class="muted">Imágenes asociadas a esta lectura.</p>
+      </div>
+      <button type="button" class="image-dialog-close" aria-label="Cerrar">
+        <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M6 6l12 12M18 6 6 18"></path>
+        </svg>
+      </button>
+    </div>
+    <div class="detection-images">
+      <figure>
+        <figcaption>
+          <span>Patente</span>
+          <a class="image-download" download hidden aria-label="Descargar imagen de la patente">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3v12m-4-4 4 4 4-4M5 18v2h14v-2"></path>
+            </svg>
+            Descargar
+          </a>
+        </figcaption>
+        <div class="image-preview">
+          <img alt="Patente detectada">
+          <p hidden>No se pudo cargar la imagen de la patente.</p>
+        </div>
+      </figure>
+      <figure>
+        <figcaption>
+          <span>Vehículo</span>
+          <a class="image-download" download hidden aria-label="Descargar imagen del vehículo">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 3v12m-4-4 4 4 4-4M5 18v2h14v-2"></path>
+            </svg>
+            Descargar
+          </a>
+        </figcaption>
+        <div class="image-preview">
+          <img alt="Vehículo detectado">
+          <p hidden>No se pudo cargar la imagen del vehículo.</p>
+        </div>
+      </figure>
+    </div>
+  </dialog>
 {% endblock %}
 
 {% block scripts %}
   <script>
     (function () {
       const interval = 5000;
+      const dialog = document.getElementById("detection-images");
+      const images = dialog.querySelectorAll("img");
+      let opener = null;
+
+      images.forEach((image) => {
+        const download = image.closest("figure").querySelector(".image-download");
+        image.addEventListener("load", () => {
+          download.hidden = false;
+        });
+        image.addEventListener("error", () => {
+          image.hidden = true;
+          image.nextElementSibling.hidden = false;
+          download.hidden = true;
+        });
+      });
+
+      document.addEventListener("click", (event) => {
+        const button = event.target.closest(".image-view");
+        if (!button) return;
+        opener = button;
+        [button.dataset.plateUrl, button.dataset.vehicleUrl].forEach((url, index) => {
+          const image = images[index];
+          const download = image.closest("figure").querySelector(".image-download");
+          download.hidden = true;
+          download.href = `${url}?download=1`;
+          image.hidden = false;
+          image.nextElementSibling.hidden = true;
+          image.src = url;
+        });
+        dialog.showModal();
+      });
+      dialog.querySelector(".image-dialog-close").addEventListener("click", () => dialog.close());
+      dialog.addEventListener("close", () => {
+        images.forEach((image) => image.removeAttribute("src"));
+        if (opener && opener.isConnected) opener.focus();
+      });
 
       async function refreshRecentEvents() {
         const panel = document.getElementById("recent-events");
         if (!panel) return;
 
-        if (document.visibilityState === "visible" && !panel.matches(":hover")) {
+        if (document.visibilityState === "visible" && !panel.matches(":hover") && !dialog.open) {
           try {
             const response = await fetch(panel.dataset.refreshUrl, {
               cache: "no-store",
@@ -91,7 +173,7 @@
             if (!updatedPanel) {
               throw new Error("Recent events response did not contain its panel");
             }
-            panel.replaceWith(updatedPanel);
+            if (!dialog.open) panel.replaceWith(updatedPanel);
           } catch (error) {
             console.error(error);
           }

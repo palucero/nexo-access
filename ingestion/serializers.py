@@ -86,6 +86,8 @@ class DetectionEventSerializer(serializers.Serializer):
     plate = serializers.CharField(max_length=64, allow_blank=False)
     valid = serializers.BooleanField()
     confidence = ConfidenceField()
+    plate_image_uri = serializers.CharField(max_length=1024, required=False, allow_blank=True, allow_null=True)
+    vehicle_image_uri = serializers.CharField(max_length=1024, required=False, allow_blank=True, allow_null=True)
 
     def to_internal_value(self, data):
         if isinstance(data, dict) and "type" in data:
@@ -110,6 +112,8 @@ class DetectionEventSerializer(serializers.Serializer):
                 "plate": read.get("plate"),
                 "valid": read.get("valid"),
                 "confidence": read.get("confidence"),
+                "plate_image_uri": read.get("plate_image_uri"),
+                "vehicle_image_uri": read.get("vehicle_image_uri"),
             }
             validated = super().to_internal_value(normalized)
             if validated["camera_id"] != envelope_data["source_id"]:

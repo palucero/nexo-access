@@ -37,6 +37,14 @@
               <td>{{ event.confidence }}</td>
               <td>{{ event.lists|join:", "|default:"—" }}</td>
               <td>
+                <button class="image-view" type="button" aria-label="Ver imágenes de {{ event.plate }}" title="Ver imágenes"
+                  data-plate-url="{% url 'console:detection-image' event.id 'plate' %}"
+                  data-vehicle-url="{% url 'console:detection-image' event.id 'vehicle' %}">
+                  <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
                 {% for action in event.actions %}
                   {% if action.executable %}
                     <form class="action-form" method="post" action="{% url 'console:execute-event-action' event.id action.rule_id %}">
@@ -46,8 +54,6 @@
                   {% else %}
                     <span class="action-done" title="{{ action.title }}">{{ action.label }}</span>
                   {% endif %}
-                {% empty %}
-                  —
                 {% endfor %}
               </td>
             </tr>

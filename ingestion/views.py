@@ -104,6 +104,8 @@ class DetectionEventView(APIView):
                         "plate": data["plate"],
                         "valid": data["valid"],
                         "confidence": data["confidence"],
+                        "plate_image_uri": data.get("plate_image_uri") or "",
+                        "vehicle_image_uri": data.get("vehicle_image_uri") or "",
                     },
                 )
                 if created:

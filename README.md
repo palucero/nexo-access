@@ -60,6 +60,10 @@ aceptado para un evento es:
 }
 ```
 
+Las rutas opcionales `plate_image_uri` y `vehicle_image_uri` pueden incluirse
+en el evento plano o dentro de `read` en el sobre. Se conservan para mostrar
+las imágenes en «Detecciones recientes».
+
 Tambien se acepta el sobre emitido por `event_to_dict`:
 
 ```json
@@ -97,6 +101,15 @@ redondea a cuatro decimales usando `ROUND_HALF_UP`.
 Con `DJANGO_DEBUG=true`, el logger `ingestion.views` muestra campos seguros del
 evento y códigos de validación. No imprime el contenido de la patente, del campo
 `payload` ni credenciales. Mantenga `DJANGO_DEBUG=false` fuera del entorno local.
+
+Para consultar las imágenes, configure `DETECTION_IMAGES_ROOT` con la ruta
+absoluta al directorio `data/images` de plate-recognition, accesible desde el
+servidor de Nexo. Por defecto se usa el directorio del proyecto hermano
+`plate-recognition/data/images`. Solo usuarios administradores pueden acceder
+a las imágenes y las rutas deben permanecer dentro de ese directorio. En
+eventos anteriores que no conservaron las rutas, se busca el identificador de
+lectura en ese directorio al abrir la imagen; si falta o hay más de una
+coincidencia, se informa que no está disponible.
 
 La respuesta `202` confirma una nueva detección persistida; `200` confirma un
 `read_id` ya recibido, y `409` indica que se reutilizó un `read_id` con datos
