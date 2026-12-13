@@ -16,7 +16,21 @@ app_name = "console"
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
+    path(
+        "console/recent-events/",
+        views.dashboard_recent_events,
+        name="recent-events",
+    ),
     path("console/vehicles/", views.vehicle_list, name="vehicle-list"),
+    path(
+        "console/recent-events/<int:event_id>/rules/<int:rule_id>/execute/",
+        views.execute_event_action,
+        name="execute-event-action",
+    ),
+    path("console/cameras/", views.camera_list, name="camera-list"),
+    path("console/cameras/new/", views.camera_form, name="camera-create"),
+    path("console/cameras/<uuid:pk>/edit/", views.camera_form, name="camera-edit"),
+    path("console/cameras/<uuid:pk>/delete/", views.camera_delete, name="camera-delete"),
     path("console/vehicles/new/", views.vehicle_form, name="vehicle-create"),
     path("console/vehicles/<int:pk>/edit/", views.vehicle_form, name="vehicle-edit"),
     path("console/vehicles/<int:pk>/delete/", views.vehicle_delete, name="vehicle-delete"),

@@ -1,0 +1,33 @@
+{% extends "console/base.html" %}
+
+{% block title %}Cámaras · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">ORÍGENES</p><h1>Cámaras</h1><p class="muted">Se registran automáticamente al recibir eventos.</p></div>
+    <a class="button primary" href="{% url 'console:camera-create' %}">Nueva cámara</a>
+  </div>
+  <section class="panel">
+    {% if cameras %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nombre</th><th>ID</th><th></th></tr></thead>
+          <tbody>
+            {% for camera in cameras %}
+              <tr>
+                <td>{{ camera.name }}</td>
+                <td class="mono">{{ camera.id }}</td>
+                <td class="row-actions">
+                  <a href="{% url 'console:camera-edit' camera.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:camera-delete' camera.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay cámaras. Se crearán al recibir el primer evento.</p>
+    {% endif %}
+  </section>
+{% endblock %}

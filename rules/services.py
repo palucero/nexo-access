@@ -1,4 +1,4 @@
-from django.db.models import F
+from django.db.models import F, Q
 
 from audit.models import ActivationAudit, OutboxItem
 from rules.models import ActivationRule
@@ -33,6 +33,7 @@ def evaluate_detection(event):
             actuator__active=True,
             action__actuator_id=F("actuator_id"),
         )
+        .filter(Q(camera__isnull=True) | Q(camera__name=event.camera_id))
         .select_related("actuator", "action")
         .distinct()
     )

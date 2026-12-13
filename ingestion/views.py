@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import BearerIntegrationPermission
-from .models import DetectionEvent, RejectedDetection
+from .models import Camera, DetectionEvent, RejectedDetection
 from .serializers import DetectionEventSerializer
 from rules.services import evaluate_detection
 
@@ -33,6 +33,9 @@ class DetectionEventView(APIView):
             isinstance(event_type, str)
             and event_type in IGNORED_EVENT_TYPES
         ):
+            self._register_camera(
+                request.data.get("source_id") or request.data.get("camera_id")
+            )
             return Response(
                 {"detail": "event ignored"},
                 status=status.HTTP_200_OK,
@@ -91,6 +94,7 @@ class DetectionEventView(APIView):
         data = serializer.validated_data
         try:
             with transaction.atomic():
+                self._register_camera(data["camera_id"])
                 event, created = DetectionEvent.objects.get_or_create(
                     read_id=data["read_id"],
                     defaults={
@@ -156,6 +160,12 @@ class DetectionEventView(APIView):
         if not isinstance(value, str):
             return ""
         return "".join(character for character in value if character.isprintable())[:128]
+
+    @classmethod
+    def _register_camera(cls, name):
+        name = cls._safe_identifier(name).strip()
+        if name:
+            Camera.objects.get_or_create(name=name)
 
     @classmethod
     def _safe_event_summary(cls, data):

@@ -1,8 +1,26 @@
 from django import forms
 
 from actuators.models import Actuator, TasmotaAction
+from ingestion.models import Camera
 from plates.models import ListVehicles, Vehicle, normalize_plate
 from rules.models import ActivationRule
+
+
+class CameraForm(forms.ModelForm):
+    class Meta:
+        model = Camera
+        fields = ["name"]
+        labels = {"name": "Nombre de la cámara"}
+        help_texts = {"name": "Debe coincidir con el identificador que envía la cámara."}
+
+    def clean_name(self):
+        name = self.cleaned_data["name"].strip()
+        duplicates = Camera.objects.filter(name=name)
+        if self.instance.pk:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise forms.ValidationError("Ya existe una cámara con ese nombre.")
+        return name
 
 
 class VehicleForm(forms.ModelForm):
@@ -51,8 +69,8 @@ class ListVehiclesForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["vehicles"].widget = forms.SelectMultiple(attrs={"hidden": True})
         self.fields["vehicles"].queryset = Vehicle.objects.order_by("plate")
-        self.fields["vehicles"].widget = forms.CheckboxSelectMultiple()
 
 
 class ActivationRuleForm(forms.ModelForm):
@@ -62,6 +80,7 @@ class ActivationRuleForm(forms.ModelForm):
             "vehicle_list",
             "actuator",
             "action",
+            "camera",
             "min_confidence",
             "run_immediately",
             "active",
@@ -70,12 +89,17 @@ class ActivationRuleForm(forms.ModelForm):
             "vehicle_list": "Lista de vehículos",
             "actuator": "Actuador",
             "action": "Acción",
+            "camera": "Cámara",
             "min_confidence": "Confianza mínima",
             "run_immediately": "Ejecutar automáticamente",
             "active": "Regla activa",
         }
         help_texts = {
             "vehicle_list": "La regla se evalúa cuando la patente está en esta lista.",
+            "camera": (
+                "Opcional. Si se elige, la regla solo aplica a eventos de esta "
+                "cámara; si no, aplica a todas."
+            ),
             "min_confidence": "Valor entre 0 y 1.",
             "run_immediately": (
                 "Si está activado, el worker envía la acción automáticamente "
@@ -92,6 +116,8 @@ class ActivationRuleForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["vehicle_list"].queryset = ListVehicles.objects.order_by("name")
         self.fields["actuator"].queryset = Actuator.objects.order_by("name")
+        self.fields["camera"].queryset = Camera.objects.order_by("name")
+        self.fields["camera"].empty_label = "Todas las cámaras"
         self.fields["action"].queryset = TasmotaAction.objects.filter(
             actuator__isnull=False
         ).select_related("actuator").order_by("name")

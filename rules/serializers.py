@@ -17,6 +17,7 @@ class ActivationRuleSerializer(serializers.ModelSerializer):
             "vehicle_list",
             "actuator",
             "action",
+            "camera",
             "runImmediately",
             "min_confidence",
             "active",

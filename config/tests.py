@@ -1,0 +1,330 @@
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.utils import timezone
+
+from actuators.models import Actuator, TasmotaAction
+from audit.models import OutboxItem
+from config.forms import ActivationRuleForm
+from ingestion.models import Camera, DetectionEvent
+from plates.models import ListVehicles, Vehicle
+from rules.models import ActivationRule
+
+
+class CameraCrudTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username="operator",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+    def test_create_edit_and_delete_camera(self):
+        response = self.client.post("/console/cameras/new/", {"name": "camera-01"})
+        self.assertRedirects(response, "/console/cameras/")
+        camera = Camera.objects.get(name="camera-01")
+
+        self.client.post(f"/console/cameras/{camera.id}/edit/", {"name": "entrada"})
+        camera.refresh_from_db()
+        self.assertEqual(camera.name, "entrada")
+
+        self.client.post(f"/console/cameras/{camera.id}/delete/")
+        self.assertFalse(Camera.objects.exists())
+
+    def test_rejects_duplicate_camera_name(self):
+        Camera.objects.create(name="camera-01")
+
+        response = self.client.post("/console/cameras/new/", {"name": "camera-01"})
+
+        self.assertContains(response, "Ya existe una cámara con ese nombre.")
+        self.assertEqual(Camera.objects.count(), 1)
+
+    def test_camera_with_rules_cannot_be_deleted(self):
+        camera = Camera.objects.create(name="camera-01")
+        actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        action = TasmotaAction.objects.create(
+            actuator=actuator, name="Abrir", command="Power ON"
+        )
+        vehicle_list = ListVehicles.objects.create(name="Lista")
+        ActivationRule.objects.create(
+            vehicle_list=vehicle_list,
+            actuator=actuator,
+            action=action,
+            camera=camera,
+        )
+
+        self.client.post(f"/console/cameras/{camera.id}/delete/")
+
+        self.assertTrue(Camera.objects.filter(pk=camera.pk).exists())
+
+    def test_rule_form_offers_camera_selector(self):
+        Camera.objects.create(name="camera-01")
+
+        response = self.client.get("/console/rules/new/")
+
+        self.assertContains(response, "Cámara:")
+        self.assertContains(response, "camera-01")
+
+
+class ListFormVehiclesTableTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username="operator",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+    def test_edit_page_shows_related_vehicles_below_the_field(self):
+        vehicle = Vehicle.objects.create(plate="AB123CD", make="Ford", color="Rojo")
+        other = Vehicle.objects.create(plate="ZZ999ZZ")
+        vehicle_list = ListVehicles.objects.create(name="Barrio")
+        vehicle_list.vehicles.add(vehicle)
+
+        response = self.client.get(f"/console/lists/{vehicle_list.id}/edit/")
+
+        content = response.content.decode()
+        self.assertLess(content.index("Vehículos:"), content.index("list-vehicles-table"))
+        self.assertContains(response, f'<tr data-vehicle-id="{vehicle.id}">')
+        self.assertContains(response, f'<tr data-vehicle-id="{other.id}" hidden>')
+        self.assertContains(response, "Ford")
+        self.assertContains(response, '<tr id="list-vehicles-empty" hidden>')
+        self.assertContains(response, ">Agregar</button>")
+        self.assertNotContains(response, 'type="checkbox"')
+        self.assertContains(response, f'<option value="{vehicle.id}" selected>')
+
+    def test_new_list_page_shows_empty_selection(self):
+        Vehicle.objects.create(plate="AB123CD")
+
+        response = self.client.get("/console/lists/new/")
+
+        self.assertContains(response, '<tr id="list-vehicles-empty">')
+        self.assertContains(response, "No hay vehículos en la lista.")
+
+    def test_table_keeps_vehicles_selected_in_invalid_submission(self):
+        vehicle = Vehicle.objects.create(plate="AB123CD")
+
+        response = self.client.post(
+            "/console/lists/new/",
+            {"name": "", "vehicles": [str(vehicle.id)]},
+        )
+
+        self.assertContains(response, f'<tr data-vehicle-id="{vehicle.id}">')
+
+
+    def test_lists_page_shows_active_vehicle_count(self):
+        active = Vehicle.objects.create(plate="AB123CD")
+        inactive = Vehicle.objects.create(plate="ZZ999ZZ", active=False)
+        vehicle_list = ListVehicles.objects.create(name="Barrio")
+        vehicle_list.vehicles.add(active, inactive)
+
+        response = self.client.get("/console/lists/")
+
+        self.assertContains(response, "<td>1</td>")
+        self.assertNotContains(response, "AB123CD")
+
+
+class RecentEventsTableTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username="operator",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+        self.camera = Camera.objects.create(name="camera-01")
+        self.actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        self.action = TasmotaAction.objects.create(
+            actuator=self.actuator, name="Abrir", command="Power ON"
+        )
+        self.vehicle = Vehicle.objects.create(
+            plate="AB123CD", make="Ford", model="Ka", color="Rojo"
+        )
+        self.vehicle_list = ListVehicles.objects.create(name="Barrio")
+        self.vehicle_list.vehicles.add(self.vehicle)
+
+    def create_event(self, plate="AB123CD", camera_id="camera-01"):
+        return DetectionEvent.objects.create(
+            schema_version=1,
+            camera_id=camera_id,
+            read_id=f"read-{plate}-{camera_id}",
+            timestamp=timezone.now(),
+            plate=plate,
+            valid=True,
+            confidence="0.9876",
+        )
+
+    def create_rule(self, **kwargs):
+        defaults = {
+            "vehicle_list": self.vehicle_list,
+            "actuator": self.actuator,
+            "action": self.action,
+            "camera": self.camera,
+        }
+        defaults.update(kwargs)
+        return ActivationRule.objects.create(**defaults)
+
+    def test_table_shows_list_and_plate_popup_instead_of_vehicle_columns(self):
+        self.create_event()
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertContains(response, "<th>Lista</th>")
+        self.assertContains(response, "<th>Acción</th>")
+        self.assertNotContains(response, "<th>Marca</th>")
+        self.assertContains(response, "<td>Barrio</td>")
+        self.assertContains(response, "<strong>Marca:</strong> Ford")
+        self.assertContains(response, "<strong>Modelo:</strong> Ka")
+        self.assertContains(response, "<strong>Color:</strong> Rojo")
+
+    def test_unknown_plate_has_no_popup_or_list(self):
+        self.create_event(plate="ZZ999ZZ")
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertNotContains(response, "plate-popup")
+        self.assertContains(response, "<td>—</td>")
+
+    def test_automatic_rule_action_is_shown_in_red_without_button(self):
+        event = self.create_event()
+        rule = self.create_rule()
+        OutboxItem.objects.create(
+            detection=event, rule=rule, actuator=self.actuator, action=self.action
+        )
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertContains(response, 'class="action-done"')
+        self.assertContains(response, "Porton - Abrir")
+        self.assertNotContains(response, "action-run")
+
+    def test_manual_pending_rule_action_is_executable_and_red_after_running(self):
+        event = self.create_event()
+        rule = self.create_rule(run_immediately=False)
+        item = OutboxItem.objects.create(
+            detection=event, rule=rule, actuator=self.actuator, action=self.action
+        )
+
+        response = self.client.get("/console/recent-events/")
+        self.assertContains(response, 'class="action-run"')
+
+        with patch("audit.worker.urllib.request.urlopen") as urlopen:
+            response_mock = urlopen.return_value.__enter__.return_value
+            response_mock.status = 200
+            response_mock.headers = {}
+            self.client.post(
+                f"/console/recent-events/{event.id}/rules/{rule.id}/execute/"
+            )
+        item.refresh_from_db()
+        self.assertEqual(item.status, OutboxItem.Status.SENT)
+
+        response = self.client.get("/console/recent-events/")
+        self.assertContains(response, 'class="action-done"')
+        self.assertNotContains(response, "action-run")
+
+    def test_camera_rule_is_offered_in_green_when_plate_has_no_list(self):
+        event = self.create_event(plate="ZZ999ZZ")
+        rule = self.create_rule()
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertContains(response, 'class="action-run"')
+        self.assertContains(response, "Porton - Abrir")
+
+        with patch("audit.worker.urllib.request.urlopen") as urlopen:
+            response_mock = urlopen.return_value.__enter__.return_value
+            response_mock.status = 200
+            response_mock.headers = {}
+            self.client.post(
+                f"/console/recent-events/{event.id}/rules/{rule.id}/execute/"
+            )
+            repeated = self.client.post(
+                f"/console/recent-events/{event.id}/rules/{rule.id}/execute/"
+            )
+
+        self.assertEqual(urlopen.call_count, 1)
+        self.assertEqual(
+            OutboxItem.objects.get(detection=event, rule=rule).status,
+            OutboxItem.Status.SENT,
+        )
+        self.assertEqual(repeated.status_code, 302)
+
+    def test_rule_from_other_camera_cannot_be_executed(self):
+        event = self.create_event(plate="ZZ999ZZ", camera_id="camera-02")
+        rule = self.create_rule()
+
+        with patch("audit.worker.urllib.request.urlopen") as urlopen:
+            self.client.post(
+                f"/console/recent-events/{event.id}/rules/{rule.id}/execute/"
+            )
+
+        urlopen.assert_not_called()
+        self.assertFalse(OutboxItem.objects.exists())
+
+    def test_execute_requires_post(self):
+        event = self.create_event()
+        rule = self.create_rule()
+
+        response = self.client.get(
+            f"/console/recent-events/{event.id}/rules/{rule.id}/execute/"
+        )
+
+        self.assertEqual(response.status_code, 405)
+
+
+class RecentEventsRefreshTests(TestCase):
+    def setUp(self):
+        user = get_user_model().objects.create_user(
+            username="operator",
+            password="test-password",
+            is_staff=True,
+        )
+        self.client.force_login(user)
+
+    def test_dashboard_contains_recent_events_panel_and_refresh_script(self):
+        response = self.client.get("/")
+
+        self.assertContains(response, 'id="recent-events"')
+        self.assertContains(response, 'data-refresh-url="/console/recent-events/"')
+        self.assertContains(response, "setTimeout(refreshRecentEvents, interval)")
+
+    def test_refresh_endpoint_returns_newly_processed_detection(self):
+        DetectionEvent.objects.create(
+            schema_version=1,
+            camera_id="camera-live",
+            read_id="read-live",
+            timestamp=timezone.now(),
+            plate="AB123CD",
+            valid=True,
+            confidence="0.9876",
+        )
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertContains(response, "AB123CD")
+        self.assertContains(response, "camera-live")
+
+    def test_refresh_endpoint_requires_staff_access(self):
+        self.client.logout()
+
+        response = self.client.get("/console/recent-events/")
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response["Location"])
+
+    def test_rule_action_selector_displays_action_name(self):
+        actuator = Actuator.objects.create(
+            name="Puerta",
+            ip="192.168.1.20",
+        )
+        action = TasmotaAction.objects.create(
+            actuator=actuator,
+            name="Abrir puerta",
+            command="Power On",
+        )
+
+        form = ActivationRuleForm()
+
+        self.assertIn(action.name, str(form["action"]))

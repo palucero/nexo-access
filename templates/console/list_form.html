@@ -1,0 +1,132 @@
+{% extends "console/base.html" %}
+
+{% block title %}{{ title }} · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">CONFIGURACIÓN</p><h1>{{ title }}</h1></div>
+  </div>
+  <section class="panel form-panel">
+    <form method="post" novalidate>
+      {% csrf_token %}
+      {% if form.non_field_errors %}
+        <div class="form-errors">{{ form.non_field_errors }}</div>
+      {% endif %}
+      {% for field in form %}
+        {% if field.name == "vehicles" %}
+          <div class="field">
+            <div class="list-toolbar">
+              <label>Vehículos:</label>
+              <button class="button secondary" type="button" id="list-vehicles-add">Agregar</button>
+            </div>
+            {{ field.errors }}
+            {{ field }}
+            <div class="vehicle-picker" id="vehicle-picker" hidden>
+              <select id="vehicle-picker-select" aria-label="Vehículo a agregar"></select>
+              <button class="button primary" type="button" id="vehicle-picker-confirm">Añadir</button>
+              <button class="button secondary" type="button" id="vehicle-picker-cancel">Cancelar</button>
+              <span class="muted" id="vehicle-picker-empty" hidden>No hay más vehículos para agregar.</span>
+            </div>
+            <div class="table-wrap">
+              <table id="list-vehicles-table">
+                <thead><tr><th>Patente</th><th>Marca</th><th>Modelo</th><th>Color</th><th>Estado</th><th></th></tr></thead>
+                <tbody>
+                  {% for vehicle, selected in vehicle_rows %}
+                    <tr data-vehicle-id="{{ vehicle.id }}"{% if not selected %} hidden{% endif %}>
+                      <td class="mono">{{ vehicle.plate }}</td>
+                      <td>{{ vehicle.make|default:"—" }}</td>
+                      <td>{{ vehicle.model|default:"—" }}</td>
+                      <td>{{ vehicle.color|default:"—" }}</td>
+                      <td>{% if vehicle.active %}<span class="pill success">Activo</span>{% else %}<span class="pill muted-pill">Inactivo</span>{% endif %}</td>
+                      <td class="row-actions"><button class="row-button danger-link" type="button" data-remove>Quitar</button></td>
+                    </tr>
+                  {% endfor %}
+                  <tr id="list-vehicles-empty"{% if has_selected %} hidden{% endif %}><td colspan="6" class="muted">No hay vehículos en la lista.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <span class="helptext">Los cambios se aplican al guardar la lista.</span>
+          </div>
+        {% else %}
+          <div class="field">
+            {{ field.label_tag }}
+            {{ field.errors }}
+            {{ field }}
+            {% if field.help_text %}<span class="helptext">{{ field.help_text }}</span>{% endif %}
+          </div>
+        {% endif %}
+      {% endfor %}
+      <div class="form-actions">
+        <button class="button primary" type="submit">Guardar</button>
+        <a class="button secondary" href="{% url back_url %}">Cancelar</a>
+      </div>
+    </form>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    (function () {
+      const select = document.getElementById("id_vehicles");
+      const table = document.getElementById("list-vehicles-table");
+      if (!select || !table) return;
+
+      const rows = Array.from(table.querySelectorAll("tr[data-vehicle-id]"));
+      const emptyRow = document.getElementById("list-vehicles-empty");
+      const picker = document.getElementById("vehicle-picker");
+      const pickerSelect = document.getElementById("vehicle-picker-select");
+      const pickerEmpty = document.getElementById("vehicle-picker-empty");
+      const confirmButton = document.getElementById("vehicle-picker-confirm");
+
+      function option(id) {
+        return Array.from(select.options).find(function (item) { return item.value === id; });
+      }
+
+      function render() {
+        let selectedCount = 0;
+        pickerSelect.innerHTML = "";
+        rows.forEach(function (row) {
+          const selected = option(row.dataset.vehicleId).selected;
+          row.hidden = !selected;
+          if (selected) {
+            selectedCount += 1;
+          } else {
+            const item = document.createElement("option");
+            item.value = row.dataset.vehicleId;
+            item.textContent = Array.from(row.cells).slice(0, 4).map(function (cell) {
+              return cell.textContent.trim();
+            }).filter(function (text) { return text && text !== "—"; }).join(" · ");
+            pickerSelect.appendChild(item);
+          }
+        });
+        emptyRow.hidden = selectedCount > 0;
+        const nothingToAdd = pickerSelect.options.length === 0;
+        pickerSelect.hidden = nothingToAdd;
+        confirmButton.hidden = nothingToAdd;
+        pickerEmpty.hidden = !nothingToAdd;
+      }
+
+      document.getElementById("list-vehicles-add").addEventListener("click", function () {
+        picker.hidden = !picker.hidden;
+      });
+      document.getElementById("vehicle-picker-cancel").addEventListener("click", function () {
+        picker.hidden = true;
+      });
+      confirmButton.addEventListener("click", function () {
+        if (pickerSelect.value) {
+          option(pickerSelect.value).selected = true;
+          render();
+          if (!pickerSelect.options.length) picker.hidden = true;
+        }
+      });
+      table.addEventListener("click", function (event) {
+        const button = event.target.closest("[data-remove]");
+        if (!button) return;
+        option(button.closest("tr").dataset.vehicleId).selected = false;
+        render();
+      });
+
+      render();
+    })();
+  </script>
+{% endblock %}

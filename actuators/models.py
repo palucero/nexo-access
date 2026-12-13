@@ -50,3 +50,6 @@ class TasmotaAction(models.Model):
                 name="unique_action_name_per_actuator",
             )
         ]
+
+    def __str__(self):
+        return self.name

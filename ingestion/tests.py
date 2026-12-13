@@ -6,7 +6,7 @@ from rest_framework.test import APITestCase
 
 from actuators.models import Actuator, TasmotaAction
 from audit.models import ActivationAudit, OutboxItem
-from .models import DetectionEvent, RejectedDetection
+from .models import Camera, DetectionEvent, RejectedDetection
 from .serializers import wall_time_to_argentina
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
@@ -198,6 +198,59 @@ class DetectionEventViewTests(APITestCase):
         self.assertFalse(RejectedDetection.objects.exists())
         self.assertFalse(OutboxItem.objects.exists())
         self.assertFalse(ActivationAudit.objects.exists())
+
+    def test_registers_each_camera_name_once(self):
+        for read_id in ("read-a", "read-b"):
+            self.client.post(
+                self.url,
+                self.valid_payload(read_id),
+                format="json",
+                **self.auth_headers(),
+            )
+        self.client.post(
+            self.url,
+            {"type": "camera_up", "source_id": "camera-02"},
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertEqual(
+            sorted(Camera.objects.values_list("name", flat=True)),
+            ["camera-01", "camera-02"],
+        )
+
+    def test_rejected_event_does_not_register_camera(self):
+        payload = self.valid_payload()
+        payload["confidence"] = "2"
+
+        self.client.post(self.url, payload, format="json", **self.auth_headers())
+
+        self.assertFalse(Camera.objects.exists())
+
+    def test_rule_with_camera_only_applies_to_that_camera(self):
+        vehicle = Vehicle.objects.create(plate="AB123CD")
+        vehicle_list = ListVehicles.objects.create(name="Lista")
+        vehicle_list.vehicles.add(vehicle)
+        actuator = Actuator.objects.create(name="Porton", ip="192.168.1.43")
+        action = TasmotaAction.objects.create(
+            actuator=actuator, name="Abrir", command="Power ON"
+        )
+        other_camera = Camera.objects.create(name="camera-02")
+        ActivationRule.objects.create(
+            vehicle_list=vehicle_list,
+            actuator=actuator,
+            action=action,
+            camera=other_camera,
+        )
+
+        self.client.post(
+            self.url,
+            self.valid_payload(),
+            format="json",
+            **self.auth_headers(),
+        )
+
+        self.assertFalse(OutboxItem.objects.exists())
 
     def test_ignored_non_read_event_still_requires_bearer_authentication(self):
         response = self.client.post(

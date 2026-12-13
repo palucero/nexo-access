@@ -120,7 +120,11 @@ desarrollo ni use HTTP fuera de loopback.
   la contraseña se representa como `********`. Al editar, dejar el campo vacío
   conserva la contraseña y una casilla explícita permite quitarla.
 - `/api/rules/` relaciona una colección de vehículos, un actuador y una acción,
-  con un umbral mínimo de confianza configurable.
+  con un umbral mínimo de confianza configurable y una cámara opcional
+  (`camera`, UUID). Con cámara, la regla solo se evalúa para eventos de esa
+  cámara; sin cámara, aplica a todas.
+- `/console/cameras/` administra las cámaras. Se registran automáticamente por
+  nombre único al recibir eventos (`camera_id` o `source_id`).
 - `/api/actuators/actions/` ofrece CRUD independiente de las acciones Tasmota,
   y permite crear acciones sin asignar un actuador para vincularlas despues.
   En navegador muestra una tabla con opciones para crear, editar y eliminar.

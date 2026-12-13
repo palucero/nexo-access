@@ -1,0 +1,61 @@
+<section
+  class="panel"
+  id="recent-events"
+  data-refresh-url="{% url 'console:recent-events' %}"
+>
+  <div class="section-heading">
+    <div>
+      <h2>Detecciones recientes</h2>
+    </div>
+  </div>
+  {% if recent_events %}
+    <div class="table-wrap events-wrap">
+      <table>
+        <thead>
+          <tr><th>Recibida</th><th>Cámara</th><th>Patente</th><th>Válida</th><th>Confianza</th><th>Lista</th><th>Acción</th></tr>
+        </thead>
+        <tbody>
+          {% for event in recent_events %}
+            <tr>
+              <td>{{ event.received_at|date:"Y-m-d H:i:s" }}</td>
+              <td>{{ event.camera_id }}</td>
+              <td class="mono">
+                {% if event.details %}
+                  <span class="plate-hover" tabindex="0">
+                    {{ event.plate }}
+                    <span class="plate-popup" role="tooltip">
+                      {% for label, value in event.details %}
+                        <span><strong>{{ label }}:</strong> {{ value }}</span>
+                      {% endfor %}
+                    </span>
+                  </span>
+                {% else %}
+                  {{ event.plate }}
+                {% endif %}
+              </td>
+              <td>{% if event.valid %}<span class="pill success">Sí</span>{% else %}<span class="pill muted-pill">No</span>{% endif %}</td>
+              <td>{{ event.confidence }}</td>
+              <td>{{ event.lists|join:", "|default:"—" }}</td>
+              <td>
+                {% for action in event.actions %}
+                  {% if action.executable %}
+                    <form class="action-form" method="post" action="{% url 'console:execute-event-action' event.id action.rule_id %}">
+                      {% csrf_token %}
+                      <button class="action-run" type="submit" title="{{ action.title }}">{{ action.label }}</button>
+                    </form>
+                  {% else %}
+                    <span class="action-done" title="{{ action.title }}">{{ action.label }}</span>
+                  {% endif %}
+                {% empty %}
+                  —
+                {% endfor %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="empty-state">Todavía no hay detecciones recibidas.</p>
+  {% endif %}
+</section>

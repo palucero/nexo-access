@@ -61,36 +61,46 @@
     </div>
   </section>
 
-  <section class="panel">
-    <div class="section-heading">
-      <div>
-        <h2>Detecciones recientes</h2>
-      </div>
-    </div>
-    {% if recent_events %}
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr><th>Recibida</th><th>Cámara</th><th>Patente</th><th>Válida</th><th>Confianza</th><th>Marca</th><th>Modelo</th><th>Color</th></tr>
-          </thead>
-          <tbody>
-            {% for event in recent_events %}
-              <tr>
-                <td>{{ event.received_at|date:"Y-m-d H:i:s" }}</td>
-                <td>{{ event.camera_id }}</td>
-                <td class="mono">{{ event.plate }}</td>
-                <td>{% if event.valid %}<span class="pill success">Sí</span>{% else %}<span class="pill muted-pill">No</span>{% endif %}</td>
-                <td>{{ event.confidence }}</td>
-                <td>{{ event.make|default:"—" }}</td>
-                <td>{{ event.model|default:"—" }}</td>
-                <td>{{ event.color|default:"—" }}</td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    {% else %}
-      <p class="empty-state">Todavía no hay detecciones recibidas.</p>
-    {% endif %}
-  </section>
+  {% include "console/_recent_events.html" %}
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    (function () {
+      const interval = 5000;
+
+      async function refreshRecentEvents() {
+        const panel = document.getElementById("recent-events");
+        if (!panel) return;
+
+        if (document.visibilityState === "visible" && !panel.matches(":hover")) {
+          try {
+            const response = await fetch(panel.dataset.refreshUrl, {
+              cache: "no-store",
+              headers: { "X-Requested-With": "XMLHttpRequest" }
+            });
+            if (!response.ok || response.redirected) {
+              throw new Error(`Recent events refresh failed (${response.status})`);
+            }
+
+            const documentFragment = new DOMParser().parseFromString(
+              await response.text(),
+              "text/html"
+            );
+            const updatedPanel = documentFragment.getElementById("recent-events");
+            if (!updatedPanel) {
+              throw new Error("Recent events response did not contain its panel");
+            }
+            panel.replaceWith(updatedPanel);
+          } catch (error) {
+            console.error(error);
+          }
+        }
+
+        window.setTimeout(refreshRecentEvents, interval);
+      }
+
+      window.setTimeout(refreshRecentEvents, interval);
+    })();
+  </script>
 {% endblock %}

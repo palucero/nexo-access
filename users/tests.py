@@ -60,9 +60,8 @@ class ConsoleViewTests(TestCase):
             "Patente",
             "Válida",
             "Confianza",
-            "Marca",
-            "Modelo",
-            "Color",
+            "Lista",
+            "Acción",
         )
         positions = [content.index(f"<th>{heading}</th>") for heading in headings]
         self.assertEqual(positions, sorted(positions))

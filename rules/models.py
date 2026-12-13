@@ -21,6 +21,13 @@ class ActivationRule(models.Model):
         related_name="activation_rules",
         on_delete=models.PROTECT,
     )
+    camera = models.ForeignKey(
+        "ingestion.Camera",
+        related_name="activation_rules",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+    )
     run_immediately = models.BooleanField(default=True)
     min_confidence = models.DecimalField(
         max_digits=5,

@@ -1,52 +1,219 @@
+from collections import defaultdict
+
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db import IntegrityError, transaction
+from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_POST
 
 from actuators.models import Actuator
-from audit.models import OutboxItem
-from ingestion.models import DetectionEvent
+from audit.models import ActivationAudit, OutboxItem
+from audit.worker import process_item
+from ingestion.models import Camera, DetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 
-from .forms import ActivationRuleForm, ListVehiclesForm, VehicleForm
+from .forms import ActivationRuleForm, CameraForm, ListVehiclesForm, VehicleForm
+
+OUTBOX_STATUS_TITLES = {
+    OutboxItem.Status.PENDING: "Pendiente de envío",
+    OutboxItem.Status.PROCESSING: "Procesando",
+    OutboxItem.Status.SENT: "Ejecutada",
+    OutboxItem.Status.FAILED: "Falló el envío",
+}
 
 
 @staff_member_required(login_url="/admin/login/")
 def dashboard(request):
-    recent_events = list(DetectionEvent.objects.order_by("-received_at")[:8])
-    vehicles_by_plate = Vehicle.objects.in_bulk(
-        [event.plate for event in recent_events],
-        field_name="plate",
-    )
-    recent_events = [
-        {
-            "received_at": event.received_at,
-            "camera_id": event.camera_id,
-            "plate": event.plate,
-            "valid": event.valid,
-            "confidence": event.confidence,
-            "make": getattr(vehicles_by_plate.get(event.plate), "make", ""),
-            "model": getattr(vehicles_by_plate.get(event.plate), "model", ""),
-            "color": getattr(vehicles_by_plate.get(event.plate), "color", ""),
-        }
-        for event in recent_events
-    ]
     context = {
         "vehicle_count": Vehicle.objects.count(),
         "list_count": ListVehicles.objects.count(),
         "rule_count": ActivationRule.objects.count(),
         "active_rule_count": ActivationRule.objects.filter(active=True).count(),
         "actuator_count": Actuator.objects.filter(active=True).count(),
-        "recent_events": recent_events,
         "pending_count": OutboxItem.objects.filter(
             status=OutboxItem.Status.PENDING
         ).count(),
         "failed_count": OutboxItem.objects.filter(
             status=OutboxItem.Status.FAILED
         ).count(),
+        **_recent_events_context(),
     }
     return render(request, "console/dashboard.html", context)
+
+
+def _recent_events_context():
+    events = list(DetectionEvent.objects.order_by("-received_at")[:8])
+    vehicles_by_plate = {
+        vehicle.plate: vehicle
+        for vehicle in Vehicle.objects.filter(
+            plate__in={event.plate for event in events}
+        ).prefetch_related("vehicle_lists")
+    }
+
+    outbox_by_event = defaultdict(list)
+    outbox_items = (
+        OutboxItem.objects.filter(detection__in=events)
+        .select_related("rule", "actuator", "action")
+        .order_by("rule_id")
+    )
+    for item in outbox_items:
+        outbox_by_event[item.detection_id].append(item)
+
+    rules_by_camera = defaultdict(list)
+    camera_rules = (
+        ActivationRule.objects.filter(
+            active=True,
+            actuator__active=True,
+            action__actuator_id=F("actuator_id"),
+            camera__name__in={event.camera_id for event in events},
+        )
+        .select_related("actuator", "action", "camera")
+        .order_by("id")
+    )
+    for rule in camera_rules:
+        rules_by_camera[rule.camera.name].append(rule)
+
+    rows = []
+    for event in events:
+        vehicle = vehicles_by_plate.get(event.plate)
+        details = []
+        if vehicle is not None:
+            details = [
+                (label, value)
+                for label, value in (
+                    ("Marca", vehicle.make),
+                    ("Modelo", vehicle.model),
+                    ("Color", vehicle.color),
+                )
+                if value
+            ]
+        rows.append(
+            {
+                "id": event.id,
+                "received_at": event.received_at,
+                "camera_id": event.camera_id,
+                "plate": event.plate,
+                "valid": event.valid,
+                "confidence": event.confidence,
+                "details": details,
+                "lists": sorted(
+                    vehicle_list.name for vehicle_list in vehicle.vehicle_lists.all()
+                )
+                if vehicle is not None
+                else [],
+                "actions": _event_actions(
+                    outbox_by_event[event.id],
+                    rules_by_camera[event.camera_id],
+                ),
+            }
+        )
+    return {"recent_events": rows}
+
+
+def _event_actions(outbox_items, camera_rules):
+    actions = []
+    has_automatic_rule = False
+    represented_rules = set()
+    for item in outbox_items:
+        represented_rules.add(item.rule_id)
+        automatic = item.rule.run_immediately
+        has_automatic_rule = has_automatic_rule or automatic
+        executable = not automatic and item.status == OutboxItem.Status.PENDING
+        actions.append(
+            {
+                "label": f"{item.actuator.name} - {item.action.name}",
+                "rule_id": item.rule_id,
+                "executable": executable,
+                "title": OUTBOX_STATUS_TITLES.get(item.status, item.status),
+            }
+        )
+
+    if not has_automatic_rule:
+        for rule in camera_rules:
+            if rule.id in represented_rules:
+                continue
+            actions.append(
+                {
+                    "label": f"{rule.actuator.name} - {rule.action.name}",
+                    "rule_id": rule.id,
+                    "executable": True,
+                    "title": "Ejecutar acción",
+                }
+            )
+    return actions
+
+
+@staff_member_required(login_url="/admin/login/")
+@require_POST
+def execute_event_action(request, event_id, rule_id):
+    event = get_object_or_404(DetectionEvent, pk=event_id)
+    rule = get_object_or_404(
+        ActivationRule.objects.select_related("actuator", "action", "camera"),
+        pk=rule_id,
+    )
+
+    try:
+        with transaction.atomic():
+            item = (
+                OutboxItem.objects.select_for_update()
+                .select_related("detection", "rule", "actuator", "action")
+                .filter(detection=event, rule=rule)
+                .first()
+            )
+            if item is None:
+                eligible = (
+                    rule.active
+                    and rule.actuator.active
+                    and rule.action.actuator_id == rule.actuator_id
+                    and rule.camera is not None
+                    and rule.camera.name == event.camera_id
+                )
+                if not eligible:
+                    messages.error(request, "La acción no está disponible para este evento.")
+                    return redirect("console:dashboard")
+                item = OutboxItem.objects.create(
+                    detection=event,
+                    rule=rule,
+                    actuator=rule.actuator,
+                    action=rule.action,
+                    status=OutboxItem.Status.PROCESSING,
+                )
+                ActivationAudit.objects.create(
+                    read_id=event.read_id,
+                    rule_id=rule.id,
+                    decision="action_scheduled",
+                    action_name=rule.action.name,
+                    result="pending",
+                )
+            elif item.status == OutboxItem.Status.PENDING:
+                item.status = OutboxItem.Status.PROCESSING
+                item.save(update_fields=["status"])
+            else:
+                messages.error(request, "La acción ya fue ejecutada o está en proceso.")
+                return redirect("console:dashboard")
+    except IntegrityError:
+        messages.error(request, "La acción ya fue ejecutada o está en proceso.")
+        return redirect("console:dashboard")
+
+    process_item(item)
+    label = f"{item.actuator.name} - {item.action.name}"
+    if item.status == OutboxItem.Status.SENT:
+        messages.success(request, f"Acción ejecutada: {label}.")
+    else:
+        messages.error(request, f"No se pudo ejecutar la acción: {label}.")
+    return redirect("console:dashboard")
+
+
+@staff_member_required(login_url="/admin/login/")
+def dashboard_recent_events(request):
+    return render(
+        request,
+        "console/_recent_events.html",
+        _recent_events_context(),
+    )
 
 
 @staff_member_required(login_url="/admin/login/")
@@ -101,9 +268,12 @@ def vehicle_list_collection(request):
         request,
         "console/lists.html",
         {
-            "lists": ListVehicles.objects.prefetch_related("vehicles").order_by(
-                "name"
-            )
+            "lists": ListVehicles.objects.annotate(
+                active_vehicle_count=Count(
+                    "vehicles",
+                    filter=Q(vehicles__active=True),
+                )
+            ).order_by("name")
         },
     )
 
@@ -120,13 +290,22 @@ def vehicle_list_form(request, pk=None):
         form.save()
         messages.success(request, "Lista de vehículos guardada.")
         return redirect("console:list-list")
+    selected_ids = {
+        str(getattr(value, "pk", value)) for value in form["vehicles"].value() or []
+    }
+    vehicle_rows = [
+        (vehicle, str(vehicle.pk) in selected_ids)
+        for vehicle in Vehicle.objects.order_by("plate")
+    ]
     return render(
         request,
-        "console/form.html",
+        "console/list_form.html",
         {
             "form": form,
             "title": "Editar lista" if instance else "Nueva lista de vehículos",
             "back_url": "console:list-list",
+            "vehicle_rows": vehicle_rows,
+            "has_selected": any(selected for _, selected in vehicle_rows),
         },
     )
 
@@ -156,11 +335,66 @@ def vehicle_list_delete(request, pk):
 
 
 @staff_member_required(login_url="/admin/login/")
+def camera_list(request):
+    return render(
+        request,
+        "console/cameras.html",
+        {"cameras": Camera.objects.order_by("name")},
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+def camera_form(request, pk=None):
+    instance = get_object_or_404(Camera, pk=pk) if pk is not None else None
+    form = CameraForm(request.POST or None, instance=instance)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Cámara guardada.")
+        return redirect("console:camera-list")
+    return render(
+        request,
+        "console/form.html",
+        {
+            "form": form,
+            "title": "Editar cámara" if instance else "Nueva cámara",
+            "back_url": "console:camera-list",
+        },
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+def camera_delete(request, pk):
+    camera = get_object_or_404(Camera, pk=pk)
+    if request.method == "POST":
+        try:
+            camera.delete()
+        except ProtectedError:
+            messages.error(
+                request,
+                "No se puede eliminar una cámara asociada a reglas.",
+            )
+        else:
+            messages.success(request, "Cámara eliminada.")
+        return redirect("console:camera-list")
+    return render(
+        request,
+        "console/confirm_delete.html",
+        {
+            "title": "Eliminar cámara",
+            "object_label": camera.name,
+            "warning": "Si la cámara vuelve a enviar eventos, se registrará de nuevo.",
+            "back_url": "console:camera-list",
+        },
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
 def rule_list(request):
     rules = ActivationRule.objects.select_related(
         "vehicle_list",
         "actuator",
         "action",
+        "camera",
     ).order_by("id")
     return render(request, "console/rules.html", {"rules": rules})
 

@@ -16,13 +16,7 @@
             {% for vehicle_list in lists %}
               <tr>
                 <td><strong>{{ vehicle_list.name }}</strong></td>
-                <td>
-                  {% for vehicle in vehicle_list.vehicles.all %}
-                    <span class="pill">{{ vehicle.plate }}</span>
-                  {% empty %}
-                    <span class="muted">Sin vehículos</span>
-                  {% endfor %}
-                </td>
+                <td>{{ vehicle_list.active_vehicle_count }}</td>
                 <td>{{ vehicle_list.activation_rules.count }}</td>
                 <td class="row-actions">
                   <a href="{% url 'console:list-edit' vehicle_list.id %}">Editar</a>
