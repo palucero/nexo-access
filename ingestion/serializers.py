@@ -1,5 +1,8 @@
+import math
 import re
+from datetime import datetime
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from django.utils.dateparse import parse_datetime
@@ -155,3 +158,64 @@ class DetectionEventSerializer(serializers.Serializer):
         if value < Decimal("0") or value > Decimal("1"):
             raise serializers.ValidationError("confidence must be between 0 and 1")
         return value
+
+
+def face_vector(value: Any) -> list[float]:
+    """Validate and scale a face vector without overflowing its norm."""
+    if not isinstance(value, list) or len(value) != 128:
+        raise ValueError("invalid face vector")
+    numbers = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            raise ValueError("invalid face vector")
+        try:
+            number = float(item)
+        except OverflowError as error:
+            raise ValueError("invalid face vector") from error
+        if not math.isfinite(number):
+            raise ValueError("invalid face vector")
+        numbers.append(number)
+    scale = max(abs(number) for number in numbers)
+    if scale == 0:
+        raise ValueError("invalid face vector")
+    power_of_two = math.ldexp(1.0, math.frexp(scale)[1] - 1)
+    return [number / power_of_two for number in numbers]
+
+
+class FaceVectorField(serializers.Field):
+    def to_internal_value(self, data: Any) -> list[float]:
+        try:
+            return face_vector(data)
+        except ValueError as error:
+            raise serializers.ValidationError("invalid face vector") from error
+
+
+class PersonDetectionEventSerializer(serializers.Serializer):
+    schema_version = serializers.IntegerField()
+    type = serializers.ChoiceField(choices=("person_face_detected",))
+    event_id = serializers.UUIDField()
+    camera_id = serializers.CharField(max_length=128, allow_blank=False)
+    timestamp = serializers.CharField()
+    face_embedding = FaceVectorField()
+    person_image_uri = serializers.CharField(
+        max_length=1024, required=False, allow_blank=True, allow_null=True
+    )
+    face_image_uri = serializers.CharField(
+        max_length=1024, required=False, allow_blank=True, allow_null=True
+    )
+
+    def validate_schema_version(self, value: int) -> int:
+        if value != SUPPORTED_SCHEMA_VERSION:
+            raise serializers.ValidationError("unsupported schema version")
+        return value
+
+    def validate_timestamp(self, value: str) -> datetime:
+        if not value.endswith("Z") or "T" not in value:
+            raise serializers.ValidationError("timestamp must be ISO UTC ending in Z")
+        try:
+            parsed = parse_datetime(value)
+        except ValueError as error:
+            raise serializers.ValidationError("invalid timestamp") from error
+        if parsed is None or parsed.utcoffset() is None:
+            raise serializers.ValidationError("invalid timestamp")
+        return parsed

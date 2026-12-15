@@ -36,6 +36,28 @@ administrar actuadores Tasmota y ejecutar reglas de acceso.
 Los secretos no deben almacenarse en el repositorio. Nexo Access no accede a
 ninguna base de datos de `plate-recognition`.
 
+## Registro facial
+
+Usuarios staff pueden registrar una persona en `/console/persons/new/` con un
+nombre y una foto JPEG o PNG de hasta 5.000.000 bytes. La foto debe contener
+exactamente un rostro; se procesa en memoria y no se conserva. El vector facial
+se guarda cifrado con `FERNET_KEYS`. Mantenga esa clave segura y respaldada.
+En `/console/persons/` pueden consultar personas, editar su nombre o reemplazar
+su foto, y eliminarlas previa confirmación. Al eliminar una persona, sus eventos
+históricos se conservan sin persona asociada. La foto de reemplazo sigue las
+mismas validaciones y protección en memoria que la foto de registro.
+Si YuNet no detecta rostros y la imagen supera 640 píxeles en su lado mayor,
+se reintenta en memoria reduciéndola proporcionalmente a ese tamaño. Se mantiene
+el umbral de detección de 0,9 y el requisito de exactamente un rostro.
+Por defecto se usan los modelos YuNet y SFace de `plate-recognition/models/`;
+sus rutas pueden configurarse con `NEXO_FACE_DETECTOR_PATH` y
+`NEXO_FACE_RECOGNIZER_PATH`. El cuerpo multipart completo tiene un límite de
+5.100.000 bytes. Configure también el servidor y cualquier proxy delante de Nexo
+para respetar ese límite y no guardar en disco los cuerpos de estas solicitudes.
+Antes de decodificar se comprueban las dimensiones: los límites configurables
+`NEXO_FACE_PHOTO_MAX_PIXELS` y `NEXO_FACE_PHOTO_MAX_SIDE` son por defecto
+20.000.000 píxeles y 10.000 píxeles por lado, respectivamente.
+
 ## Recepcion de detecciones
 
 El endpoint acepta eventos JSON mediante HTTPS:
@@ -103,13 +125,16 @@ evento y códigos de validación. No imprime el contenido de la patente, del cam
 `payload` ni credenciales. Mantenga `DJANGO_DEBUG=false` fuera del entorno local.
 
 Para consultar las imágenes, configure `DETECTION_IMAGES_ROOT` con la ruta
-absoluta al directorio `data/images` de plate-recognition, accesible desde el
-servidor de Nexo. Por defecto se usa el directorio del proyecto hermano
+absoluta al directorio configurado como `storage.images_dir` en plate-recognition,
+accesible desde el servidor de Nexo. Ambas rutas deben apuntar al mismo directorio,
+también en entornos de prueba. Por defecto se usa el directorio del proyecto hermano
 `plate-recognition/data/images`. Solo usuarios administradores pueden acceder
 a las imágenes y las rutas deben permanecer dentro de ese directorio. En
 eventos anteriores que no conservaron las rutas, se busca el identificador de
 lectura en ese directorio al abrir la imagen; si falta o hay más de una
 coincidencia, se informa que no está disponible.
+El panel reúne las ocho detecciones más recientes de patentes y personas por
+fecha de detección; la similitud facial no se muestra como confianza de detección.
 
 La respuesta `202` confirma una nueva detección persistida; `200` confirma un
 `read_id` ya recibido, y `409` indica que se reutilizó un `read_id` con datos
@@ -118,6 +143,19 @@ reintenta hasta obtener una respuesta exitosa; por eso los duplicados son
 esperables y seguros. En producción, publique este endpoint detrás de HTTPS y
 configure el mismo token Bearer en ambos servicios. No exponga el servidor de
 desarrollo ni use HTTP fuera de loopback.
+
+El mismo endpoint recibe eventos faciales planos de tipo
+`person_face_detected`: `schema_version` 1, `event_id` UUID, `camera_id`,
+`timestamp` ISO UTC terminado en `Z`, y `face_embedding`, una lista de
+128 números finitos de norma no cero. `person_image_uri` y `face_image_uri`
+son opcionales. Se compara el vector con las personas registradas; el mejor
+coseno debe alcanzar `NEXO_FACE_MATCH_MIN_SIMILARITY`. Los desconocidos también
+se guardan, junto con la mejor similitud disponible, pero nunca con el vector.
+La similitud se redondea a cuatro decimales con `ROUND_HALF_UP`; los empates se
+resuelven por el menor UUID de persona. La validación precede a la comprobación
+de duplicados: un evento válido nuevo responde 202, uno repetido 200 y uno
+inválido 400. Si un vector registrado es inválido, se responde 503 sin guardar
+el evento.
 
 ## CRUD de patentes, actuadores y reglas
 

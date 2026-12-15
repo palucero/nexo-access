@@ -8,6 +8,7 @@ from actuators.console_views import (
     actuator_form,
     actuator_list,
 )
+from users.views import _person_delete, _person_form, _person_list
 
 from . import views
 
@@ -16,6 +17,10 @@ app_name = "console"
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
+    path("console/persons/", _person_list, name="person-list"),
+    path("console/persons/new/", _person_form, name="person-create"),
+    path("console/persons/<uuid:pk>/edit/", _person_form, name="person-edit"),
+    path("console/persons/<uuid:pk>/delete/", _person_delete, name="person-delete"),
     path(
         "console/recent-events/",
         views.dashboard_recent_events,
@@ -25,6 +30,11 @@ urlpatterns = [
         "console/recent-events/<int:event_id>/images/<str:kind>/",
         views.detection_image,
         name="detection-image",
+    ),
+    path(
+        "console/recent-person-events/<uuid:event_id>/images/<str:kind>/",
+        views.person_detection_image,
+        name="person-detection-image",
     ),
     path("console/vehicles/", views.vehicle_list, name="vehicle-list"),
     path(

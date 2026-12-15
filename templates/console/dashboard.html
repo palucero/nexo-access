@@ -134,9 +134,17 @@
         const button = event.target.closest(".image-view");
         if (!button) return;
         opener = button;
-        [button.dataset.plateUrl, button.dataset.vehicleUrl].forEach((url, index) => {
+        [
+          [button.dataset.firstUrl, button.dataset.firstLabel],
+          [button.dataset.secondUrl, button.dataset.secondLabel]
+        ].forEach(([url, label], index) => {
           const image = images[index];
-          const download = image.closest("figure").querySelector(".image-download");
+          const figure = image.closest("figure");
+          const download = figure.querySelector(".image-download");
+          figure.querySelector("figcaption span").textContent = label;
+          download.setAttribute("aria-label", `Descargar imagen: ${label}`);
+          image.alt = `${label} detectado`;
+          image.nextElementSibling.textContent = `No se pudo cargar la imagen: ${label}.`;
           download.hidden = true;
           download.href = `${url}?download=1`;
           image.hidden = false;

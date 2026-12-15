@@ -3,17 +3,58 @@
   background: #102a36;
   color: white;
   display: flex;
-  gap: 30px;
-  min-height: 66px;
-  padding: 0 max(24px, calc((100% - 1180px) / 2));
+  gap: 24px;
+  min-height: 72px;
+  padding: 10px max(24px, calc((100% - 1180px) / 2));
+  box-shadow: 0 3px 14px #102a3626;
 }
 
-.brand { color: white; font-size: 19px; font-weight: 700; white-space: nowrap; }
-.topbar nav { display: flex; flex: 1; flex-wrap: wrap; gap: 20px; }
+.brand { color: white; font-size: 20px; font-weight: 700; letter-spacing: -.3px; white-space: nowrap; }
+.brand:hover { color: white; text-decoration: none; }
+.topbar nav { align-items: center; display: flex; flex: 1; flex-wrap: wrap; gap: 4px; }
 .topbar nav a, .account { color: #e1edf0; }
+.topbar nav > a, .nav-dropdown summary {
+  border-radius: 7px;
+  display: block;
+  font-weight: 600;
+  padding: 10px 12px;
+}
+.topbar nav > a:hover, .nav-dropdown summary:hover, .nav-dropdown[open] summary {
+  background: #204655;
+  color: white;
+  text-decoration: none;
+}
+.topbar a:focus-visible, .topbar summary:focus-visible, .topbar button:focus-visible {
+  outline: 2px solid #9de0d6;
+  outline-offset: 2px;
+}
+.nav-dropdown { position: relative; }
+.nav-dropdown summary { color: #e1edf0; cursor: pointer; list-style: none; white-space: nowrap; }
+.nav-dropdown summary::-webkit-details-marker { display: none; }
+.nav-dropdown summary::after { content: " ▾"; }
+.nav-dropdown-menu {
+  background: #102a36;
+  border: 1px solid #45606b;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px #0003;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 180px;
+  padding: 8px;
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 10;
+}
+.topbar nav .nav-dropdown-menu a { border-radius: 5px; display: block; padding: 12px 14px; white-space: nowrap; }
+.topbar nav .nav-dropdown-menu a:hover,
+.topbar nav .nav-dropdown-menu a:focus-visible { background: #204655; text-decoration: none; }
 .account { align-items: center; display: flex; gap: 14px; white-space: nowrap; }
+.account span { color: #b7cdd2; }
 .account form { margin: 0; }
-.link-button { background: none; border: 0; color: #e1edf0; cursor: pointer; font: inherit; padding: 0; }
+.link-button { background: none; border: 1px solid #68818a; border-radius: 6px; color: #e1edf0; cursor: pointer; font: inherit; padding: 6px 10px; }
+.link-button:hover { background: #204655; color: white; }
 
 @media (max-width: 850px) {
   .topbar { align-items: flex-start; flex-wrap: wrap; gap: 12px 20px; padding: 16px 20px; }

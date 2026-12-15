@@ -1,0 +1,32 @@
+{% extends "console/base.html" %}
+
+{% block title %}Personas · Nexo Access{% endblock %}
+
+{% block content %}
+  <div class="page-heading">
+    <div><p class="eyebrow">CONFIGURACIÓN</p><h1>Personas</h1></div>
+    <a class="button primary" href="{% url 'console:person-create' %}">Registrar</a>
+  </div>
+  <section class="panel">
+    {% if persons %}
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Nombre</th><th>Acciones</th></tr></thead>
+          <tbody>
+            {% for person in persons %}
+              <tr>
+                <td><strong>{{ person.name }}</strong></td>
+                <td class="row-actions">
+                  <a href="{% url 'console:person-edit' person.id %}">Editar</a>
+                  <a class="danger-link" href="{% url 'console:person-delete' person.id %}">Eliminar</a>
+                </td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="empty-state">No hay personas registradas.</p>
+    {% endif %}
+  </section>
+{% endblock %}

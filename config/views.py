@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from actuators.models import Actuator
 from audit.models import ActivationAudit, OutboxItem
 from audit.worker import process_item
-from ingestion.models import Camera, DetectionEvent
+from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 
@@ -49,7 +49,19 @@ def dashboard(request):
 
 
 def _recent_events_context():
-    events = list(DetectionEvent.objects.order_by("-received_at")[:8])
+    plates = list(DetectionEvent.objects.order_by("-timestamp", "-id")[:8])
+    persons = list(
+        PersonDetectionEvent.objects.select_related("person")
+        .defer("person__face_embedding")
+        .order_by("-timestamp", "-event_id")[:8]
+    )
+    combined = (
+        [(event.timestamp, "plate", str(event.id), event) for event in plates]
+        + [(event.timestamp, "person", str(event.event_id), event) for event in persons]
+    )
+    combined.sort(key=lambda row: row[:3], reverse=True)
+    selected = combined[:8]
+    events = [event for _, kind, _, event in selected if kind == "plate"]
     vehicles_by_plate = {
         vehicle.plate: vehicle
         for vehicle in Vehicle.objects.filter(
@@ -81,7 +93,21 @@ def _recent_events_context():
         rules_by_camera[rule.camera.name].append(rule)
 
     rows = []
-    for event in events:
+    for _, kind, _, event in selected:
+        if kind == "person":
+            rows.append({
+                "id": event.event_id,
+                "type": "Persona",
+                "is_person": True,
+                "received_at": event.timestamp,
+                "camera_id": event.camera_id,
+                "identification": event.person.name if event.person else "Desconocido",
+                "confidence": None,
+                "valid": None,
+                "lists": [],
+                "actions": [],
+            })
+            continue
         vehicle = vehicles_by_plate.get(event.plate)
         details = []
         if vehicle is not None:
@@ -97,9 +123,10 @@ def _recent_events_context():
         rows.append(
             {
                 "id": event.id,
-                "received_at": event.received_at,
+                "type": "Patente",
+                "received_at": event.timestamp,
                 "camera_id": event.camera_id,
-                "plate": event.plate,
+                "identification": event.plate,
                 "valid": event.valid,
                 "confidence": event.confidence,
                 "details": details,
@@ -227,10 +254,28 @@ def detection_image(request, event_id, kind):
         raise Http404
     event = get_object_or_404(DetectionEvent, pk=event_id)
     suffix, content_type = suffixes[kind]
+    return _detection_image_response(
+        request, getattr(event, f"{kind}_image_uri"), event.read_id, suffix, content_type,
+        legacy_lookup=True,
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+def person_detection_image(request, event_id, kind):
+    suffixes = {"face": ("_face.jpg", "image/jpeg"), "person": ("_person.jpg", "image/jpeg")}
+    if kind not in suffixes:
+        raise Http404
+    event = get_object_or_404(PersonDetectionEvent, pk=event_id)
+    suffix, content_type = suffixes[kind]
+    return _detection_image_response(
+        request, getattr(event, f"{kind}_image_uri"), str(event.event_id), suffix, content_type,
+    )
+
+
+def _detection_image_response(request, uri, identifier, suffix, content_type, legacy_lookup=False):
     root = Path(settings.DETECTION_IMAGES_ROOT).resolve()
-    uri = getattr(event, f"{kind}_image_uri")
-    filename = f"{event.read_id}{suffix}"
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", event.read_id):
+    filename = f"{identifier}{suffix}"
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
         raise Http404
 
     if uri:
@@ -243,12 +288,14 @@ def detection_image(request, event_id, kind):
         path = path.resolve()
         if not path.is_relative_to(root) or path.name != filename:
             raise Http404
-    else:
+    elif legacy_lookup:
         # Older events did not persist URIs; locate their unique read ID on demand.
         matches = [p for p in root.rglob(filename) if p.resolve().is_relative_to(root) and p.is_file()]
         if len(matches) != 1:
             raise Http404
         path = matches[0]
+    else:
+        raise Http404
 
     try:
         response = FileResponse(
