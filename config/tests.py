@@ -1,6 +1,9 @@
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from datetime import timedelta
+import json
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
@@ -9,9 +12,10 @@ from django.utils import timezone
 from actuators.models import Actuator, TasmotaAction
 from audit.models import OutboxItem
 from config.forms import ActivationRuleForm
-from ingestion.models import Camera, DetectionEvent
+from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
+from users.models import Person
 
 
 class CameraCrudTests(TestCase):
@@ -180,6 +184,88 @@ class RecentEventsTableTests(TestCase):
         self.assertContains(response, "<strong>Marca:</strong> Ford")
         self.assertContains(response, "<strong>Modelo:</strong> Ka")
         self.assertContains(response, "<strong>Color:</strong> Rojo")
+
+    def test_recent_events_include_known_and_unknown_persons_in_detection_order(self):
+        plate = self.create_event()
+        now = timezone.now()
+        plate.timestamp = now - timedelta(seconds=2)
+        plate.save(update_fields=["timestamp"])
+        person = Person.objects.create(name="Ana", face_embedding=json.dumps([1.0] * 128))
+        known = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-known", timestamp=now,
+            person=person, similarity="0.9500",
+        )
+        unknown = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-unknown",
+            timestamp=now - timedelta(seconds=1), similarity="0.4000",
+        )
+
+        for path in ("/", "/console/recent-events/"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertContains(response, "<th>Tipo</th>")
+                self.assertContains(response, "<th>Identificación</th>")
+                content = response.content.decode()
+                self.assertLess(content.index("camera-known"), content.index("camera-unknown"))
+                self.assertLess(content.index("camera-unknown"), content.index("AB123CD"))
+                self.assertContains(response, "Ana")
+                self.assertContains(response, "Desconocido")
+                self.assertContains(response, f"/console/recent-person-events/{known.pk}/images/face/")
+                self.assertContains(response, f"/console/recent-person-events/{unknown.pk}/images/person/")
+                self.assertNotContains(response, "0.9500")
+
+    def test_recent_events_limit_applies_across_both_types(self):
+        now = timezone.now()
+        for index in range(9):
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id=f"person-{index}",
+                timestamp=now - timedelta(seconds=index),
+            )
+        plate = self.create_event()
+        plate.timestamp = now - timedelta(seconds=4, microseconds=1)
+        plate.save(update_fields=["timestamp"])
+        response = self.client.get("/console/recent-events/")
+        self.assertContains(response, "AB123CD")
+        self.assertContains(response, "person-6")
+        self.assertNotContains(response, "person-7")
+        self.assertNotContains(response, "person-8")
+
+    def test_person_images_are_served_safely_from_configured_root(self):
+        event = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timezone.now(),
+        )
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_dir = root / "2026" / "12" / "11" / "camera-01"
+            image_dir.mkdir(parents=True)
+            for kind in ("face", "person"):
+                image = image_dir / f"{event.event_id}_{kind}.jpg"
+                image.write_bytes(f"{kind} image".encode())
+                setattr(event, f"{kind}_image_uri", str(image.relative_to(root)))
+            event.save()
+            with override_settings(DETECTION_IMAGES_ROOT=root):
+                for kind in ("face", "person"):
+                    url = f"/console/recent-person-events/{event.pk}/images/{kind}/"
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(b"".join(response.streaming_content), f"{kind} image".encode())
+                    self.assertEqual(response["Content-Type"], "image/jpeg")
+                event.face_image_uri = f"../{event.event_id}_face.jpg"
+                event.save()
+                url = f"/console/recent-person-events/{event.pk}/images/face/"
+                self.assertEqual(self.client.get(url).status_code, 404)
+                event.face_image_uri = str(image_dir / f"{event.event_id}_person.jpg")
+                event.save()
+                self.assertEqual(self.client.get(url).status_code, 404)
+                event.face_image_uri = None
+                event.save()
+                self.assertEqual(self.client.get(url).status_code, 404)
+                self.assertEqual(
+                    self.client.get(f"/console/recent-person-events/{event.pk}/images/plate/").status_code,
+                    404,
+                )
+                self.client.logout()
+                self.assertEqual(self.client.get(url).status_code, 302)
 
     def test_event_images_are_served_from_configured_root(self):
         event = self.create_event()

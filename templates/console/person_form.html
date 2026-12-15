@@ -1,0 +1,16 @@
+{% extends "console/base.html" %}
+
+{% block title %}{% if editing %}Editar persona{% else %}Registrar persona{% endif %} · Nexo Access{% endblock %}
+{% block content %}
+  <div class="page-heading"><h1>{% if editing %}Editar persona{% else %}Registrar persona{% endif %}</h1></div>
+  <section class="panel form-panel">
+    <form method="post" enctype="multipart/form-data" novalidate>
+      {% csrf_token %}
+      {{ form.as_p }}
+      <div class="form-actions">
+        <button class="button primary" type="submit">Guardar</button>
+        <a class="button secondary" href="{% url 'console:person-list' %}">Cancelar</a>
+      </div>
+    </form>
+  </section>
+{% endblock %}

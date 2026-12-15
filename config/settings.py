@@ -51,6 +51,7 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'users.views._FaceUploadMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -129,6 +130,25 @@ DETECTION_IMAGES_ROOT = Path(env(
     "DETECTION_IMAGES_ROOT",
     default=str(BASE_DIR.parent / "plate-recognition" / "data" / "images"),
 ))
+
+NEXO_FACE_DETECTOR_PATH = Path(env(
+    "NEXO_FACE_DETECTOR_PATH",
+    default=str(
+        BASE_DIR.parent / "plate-recognition" / "models" / "detector"
+        / "face_detection_yunet_2023mar.onnx"
+    ),
+))
+NEXO_FACE_RECOGNIZER_PATH = Path(env(
+    "NEXO_FACE_RECOGNIZER_PATH",
+    default=str(
+        BASE_DIR.parent / "plate-recognition" / "models" / "face"
+        / "face_recognition_sface_2021dec.onnx"
+    ),
+))
+
+NEXO_FACE_PHOTO_MAX_PIXELS = env.int("NEXO_FACE_PHOTO_MAX_PIXELS", default=20_000_000)
+NEXO_FACE_PHOTO_MAX_SIDE = env.int("NEXO_FACE_PHOTO_MAX_SIDE", default=10_000)
+NEXO_FACE_MATCH_MIN_SIMILARITY = env.float("NEXO_FACE_MATCH_MIN_SIMILARITY", default=0.8)
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
