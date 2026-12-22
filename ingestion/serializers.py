@@ -219,3 +219,36 @@ class PersonDetectionEventSerializer(serializers.Serializer):
         if parsed is None or parsed.utcoffset() is None:
             raise serializers.ValidationError("invalid timestamp")
         return parsed
+
+
+class V2DetectionEventSerializer(serializers.Serializer):
+    schema_version = serializers.IntegerField()
+    type = serializers.ChoiceField(choices=("vehicle", "license_plate", "person", "face"))
+    camera_id = serializers.CharField(max_length=128, allow_blank=False)
+    read_id = serializers.CharField(max_length=128, allow_blank=False)
+    timestamp = serializers.CharField()
+    value = serializers.JSONField()
+    confidence = ConfidenceField()
+    relational_id = serializers.CharField(max_length=128, allow_blank=False)
+
+    def validate_schema_version(self, value):
+        if value != SUPPORTED_SCHEMA_VERSION:
+            raise serializers.ValidationError("unsupported schema version")
+        return value
+
+    def validate_timestamp(self, value):
+        return PersonDetectionEventSerializer().validate_timestamp(value)
+
+    def validate(self, data):
+        event_type = data["type"]
+        value = data["value"]
+        if event_type == "face":
+            data["value"] = FaceVectorField().run_validation(value)
+            data["read_id"] = str(serializers.UUIDField().run_validation(data["read_id"]))
+        elif event_type == "license_plate":
+            if not isinstance(value, str) or not value or len(value) > 64:
+                raise serializers.ValidationError({"value": "invalid plate"})
+            data["value"] = normalize_plate(value)
+        elif value != "" or not isinstance(value, str):
+            raise serializers.ValidationError({"value": "must be an empty string"})
+        return data

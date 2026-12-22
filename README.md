@@ -157,6 +157,38 @@ de duplicados: un evento válido nuevo responde 202, uno repetido 200 y uno
 inválido 400. Si un vector registrado es inválido, se responde 503 sin guardar
 el evento.
 
+El endpoint `POST /api/v2/detections/` recibe una detección por solicitud con
+el encabezado `apiKey: <API_KEY>`, configurado mediante la variable de entorno
+`API_KEY`. Si no está configurada, se rechazan todas las solicitudes. Utilice
+HTTPS y mantenga la clave secreta.
+
+```json
+{
+  "schema_version": 1,
+  "type": "license_plate",
+  "camera_id": "camera-01",
+  "read_id": "lectura-unica",
+  "timestamp": "2026-12-01T22:42:39.435Z",
+  "value": "AB123CD",
+  "confidence": 0.9876,
+  "relational_id": "vehiculo-01"
+}
+```
+
+Los tipos admitidos son `vehicle`, `license_plate`, `person` y `face`.
+`value` es una patente para `license_plate`, un vector facial de 128 números
+para `face` y una cadena vacía para `vehicle` y `person`. El `read_id` debe ser
+único; para `face` debe ser UUID. Las detecciones asociadas comparten
+`relational_id`. Se guardan los cuatro tipos; las patentes se procesan por el
+flujo de reglas existente y los rostros por el reconocimiento facial existente.
+No se almacenan los embeddings recibidos. Una patente se considera válida al
+procesarla, ya que el nuevo formato no incluye el campo `valid`.
+
+La respuesta es 202 para un evento nuevo, 200 para un duplicado, 409 para un
+`read_id` reutilizado con otros metadatos o patente, 400 para datos inválidos y
+503 si falla el procesamiento. Como en el endpoint facial existente, el
+embedding de un duplicado no se compara ni se vuelve a procesar.
+
 ## CRUD de patentes, actuadores y reglas
 
 - `/api/vehicles/` administra vehículos de la whitelist. `plate` se normaliza
