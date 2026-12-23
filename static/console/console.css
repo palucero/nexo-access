@@ -57,10 +57,13 @@ h2 { font-size: 19px; margin-bottom: 4px; }
 .primary { background: var(--brand); color: white; }
 .primary:hover { background: var(--brand-dark); color: white; }
 .secondary { background: white; border-color: var(--line); color: var(--ink); }
-.event-filters { align-items: end; display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
-.event-filters label { display: block; font-weight: 600; margin-bottom: 4px; }
-.event-filters input, .event-filters select { background: white; border: 1px solid #cbd5de; border-radius: 6px; font: inherit; max-width: 100%; min-height: 40px; padding: 8px 10px; }
+.event-filters { align-items: end; background: var(--canvas); border: 1px solid var(--line); border-radius: 9px; display: grid; gap: 12px; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; margin-bottom: 18px; padding: 16px; }
+.event-filter-field { min-width: 0; }
+.event-filters label { display: block; font-weight: 600; margin-bottom: 6px; }
+.event-filters input, .event-filters select { background: white; border: 1px solid #cbd5de; border-radius: 6px; color: var(--ink); display: block; font: inherit; max-width: 100%; min-height: 40px; padding: 8px 10px; width: 100%; }
+.event-filters input:focus-visible, .event-filters select:focus-visible { border-color: var(--brand); outline: 2px solid #126b6540; outline-offset: 1px; }
 .event-filters .errorlist { list-style: none; margin: 4px 0 0; padding: 0; }
+.event-filter-actions { align-items: center; display: flex; gap: 8px; }
 .event-pagination { align-items: center; display: flex; flex-wrap: wrap; gap: 16px; justify-content: flex-end; margin-top: 16px; }
 .danger { background: var(--danger); color: white; }
 .danger-link { color: var(--danger); }
@@ -141,6 +144,8 @@ tbody tr:last-child td { border-bottom: 0; }
 
 @media (max-width: 850px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-filter-actions { grid-column: 1 / -1; }
 }
 
 @media (max-width: 560px) {
@@ -149,4 +154,6 @@ tbody tr:last-child td { border-bottom: 0; }
   .cards, .status-cards, .quick-links { grid-template-columns: 1fr; }
   .panel { padding: 16px; }
   .image-dialog { padding: 18px; }
+  .event-filters { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+  .event-filter-actions { grid-column: auto; }
 }

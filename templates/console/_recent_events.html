@@ -8,9 +8,9 @@
       <h2>Detecciones recientes</h2>
     </div>
   </div>
-  <form class="event-filters" method="get" action="{% url 'console:dashboard' %}#recent-events">
+  <form class="event-filters" method="get" action="{% url 'console:dashboard' %}#recent-events" aria-label="Filtrar detecciones">
     {% for field in recent_events_filter %}
-      <div>
+      <div class="event-filter-field">
         {{ field.label_tag }}
         {{ field }}
         {{ field.errors }}
@@ -19,8 +19,10 @@
     <datalist id="recent-event-cameras">
       {% for camera in recent_events_cameras %}<option value="{{ camera.name }}">{% endfor %}
     </datalist>
-    <button class="button primary" type="submit">Buscar</button>
-    <a class="button secondary" href="{% url 'console:dashboard' %}#recent-events">Limpiar</a>
+    <div class="event-filter-actions">
+      <button class="button primary" type="submit">Buscar</button>
+      <a class="button secondary" href="{% url 'console:dashboard' %}#recent-events">Limpiar</a>
+    </div>
   </form>
   {% if recent_events %}
     <div class="table-wrap events-wrap">
