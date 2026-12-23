@@ -13,7 +13,7 @@ from django.db.models.deletion import ProtectedError
 from django.db.models.functions import Cast
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from actuators.models import Actuator
 from audit.models import ActivationAudit, OutboxItem
@@ -24,8 +24,9 @@ from rules.models import ActivationRule
 
 from .forms import (
     ActivationRuleForm, CameraForm, ListVehiclesForm, RecentEventsFilterForm,
-    VehicleForm,
+    SystemParametersForm, VehicleForm,
 )
+from .models import SystemParameters
 
 OUTBOX_STATUS_TITLES = {
     OutboxItem.Status.PENDING: "Pendiente de envío",
@@ -84,7 +85,9 @@ def _recent_events_context(request):
     combined = event_keys(plates, "plate").union(
         event_keys(persons, "person"), all=True
     ).order_by("-timestamp", "-kind", "-sort_id")
-    page = Paginator(combined, 8).get_page(request.GET.get("page"))
+    page = Paginator(combined, SystemParameters.current().recent_events_page_size).get_page(
+        request.GET.get("page")
+    )
     keys = list(page.object_list)
     plate_ids = [identifier for _, kind, identifier in keys if kind == "plate"]
     person_ids = [UUID(identifier) for _, kind, identifier in keys if kind == "person"]
@@ -293,6 +296,27 @@ def dashboard_recent_events(request):
         request,
         "console/_recent_events.html",
         _recent_events_context(request),
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+@require_http_methods(["GET", "POST"])
+def system_parameters(request):
+    form = SystemParametersForm(
+        request.POST if request.method == "POST" else None,
+        instance=SystemParameters.current(),
+    )
+    if request.method == "POST" and form.is_valid():
+        SystemParameters.objects.update_or_create(pk=1, defaults=form.cleaned_data)
+        messages.success(request, "Parametrización guardada.")
+        return redirect("console:system-parameters")
+    return render(
+        request, "console/form.html",
+        {
+            "form": form,
+            "title": "Parametrización",
+            "back_url": "console:dashboard",
+        },
     )
 
 

@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from config.models import SystemParameters
 from .authentication import ApiKeyPermission, BearerIntegrationPermission
 from .face_matching import best_face_match, rounded_similarity
 from .models import Camera, DetectionEvent, PersonDetectionEvent, RejectedDetection, V2DetectionEvent
@@ -203,7 +204,7 @@ class DetectionEventView(APIView):
                     person, similarity = best_face_match(data["face_embedding"])
                     if similarity is not None:
                         event.similarity = rounded_similarity(similarity)
-                        if similarity >= settings.NEXO_FACE_MATCH_MIN_SIMILARITY:
+                        if similarity >= float(SystemParameters.current().face_match_min_similarity):
                             event.person = person
                     event.save(update_fields=["person", "similarity"])
                     self._register_camera(data["camera_id"])

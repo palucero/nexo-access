@@ -8,14 +8,85 @@ import uuid
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from decimal import Decimal
 
 from actuators.models import Actuator, TasmotaAction
 from audit.models import OutboxItem
 from config.forms import ActivationRuleForm
+from config.models import SystemParameters
 from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 from users.models import Person
+
+
+@override_settings(NEXO_FACE_MATCH_MIN_SIMILARITY=0.73)
+class SystemParametersTests(TestCase):
+    url = "/console/parameters/"
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="operator", password="test-password", is_staff=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_initial_defaults_follow_environment_without_creating_record(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, "Parametrización")
+        self.assertEqual(
+            response.context["form"].initial["face_match_min_similarity"], Decimal("0.73")
+        )
+        self.assertEqual(response.context["form"].initial["recent_events_page_size"], 8)
+        self.assertFalse(SystemParameters.objects.exists())
+        self.assertContains(self.client.get("/"), 'href="/console/parameters/"')
+
+    def test_save_update_and_invalid_values(self):
+        response = self.client.post(self.url, {
+            "face_match_min_similarity": "0.8500", "recent_events_page_size": "5",
+        })
+        self.assertRedirects(response, self.url)
+        parameters = SystemParameters.objects.get()
+        self.assertEqual(parameters.face_match_min_similarity, Decimal("0.8500"))
+        self.assertEqual(parameters.recent_events_page_size, 5)
+        for similarity, page_size in (("-0.1", "5"), ("1.01", "5"), ("0.8", "0"), ("0.8", "101")):
+            response = self.client.post(self.url, {
+                "face_match_min_similarity": similarity, "recent_events_page_size": page_size,
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context["form"].errors)
+            parameters.refresh_from_db()
+            self.assertEqual(parameters.face_match_min_similarity, Decimal("0.8500"))
+            self.assertEqual(parameters.recent_events_page_size, 5)
+        self.assertRedirects(self.client.post(self.url, {
+            "face_match_min_similarity": "0.6500", "recent_events_page_size": "3",
+        }), self.url)
+        self.assertEqual(SystemParameters.objects.count(), 1)
+        parameters.refresh_from_db()
+        self.assertEqual(parameters.face_match_min_similarity, Decimal("0.6500"))
+        self.assertEqual(parameters.recent_events_page_size, 3)
+
+    def test_requires_staff(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(self.url, {
+            "face_match_min_similarity": "0.2", "recent_events_page_size": "5",
+        }).status_code, 302)
+        self.assertFalse(SystemParameters.objects.exists())
+
+    def test_page_size_applies_to_dashboard_and_refresh(self):
+        self.client.post(self.url, {
+            "face_match_min_similarity": "0.8", "recent_events_page_size": "2",
+        })
+        for index in range(3):
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timezone.now(),
+            )
+        for path in ("/", "/console/recent-events/"):
+            self.assertEqual(len(self.client.get(path).context["recent_events"]), 2)
+            self.assertEqual(len(self.client.get(path, {"page": 2}).context["recent_events"]), 1)
 
 
 class CameraCrudTests(TestCase):

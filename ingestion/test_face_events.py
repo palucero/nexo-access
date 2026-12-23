@@ -9,6 +9,7 @@ from django.test import override_settings
 from rest_framework.response import Response
 from rest_framework.test import APITestCase
 
+from config.models import SystemParameters
 from ingestion.face_matching import rounded_similarity
 from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent, RejectedDetection
 from ingestion.serializers import PersonDetectionEventSerializer
@@ -105,6 +106,36 @@ class PersonDetectionTests(APITestCase):
         self.assertEqual(event.similarity, Decimal("0.8000"))
         self.assertEqual(rounded_similarity(Decimal("0.12345")), Decimal("0.1235"))
         self.assertEqual(rounded_similarity(Decimal("-0.12345")), Decimal("-0.1235"))
+
+    @override_settings(API_KEY="test-key")
+    def test_saved_threshold_applies_to_new_events_in_both_endpoints(self) -> None:
+        person = self.person([0.6, 0.8] + [0.0] * 126)
+        SystemParameters.objects.create(
+            face_match_min_similarity=Decimal("0.7000"), recent_events_page_size=8,
+        )
+        first = self.payload()
+        self.assertEqual(self.send(first).status_code, 202)
+        self.assertIsNone(PersonDetectionEvent.objects.get(event_id=first["event_id"]).person)
+
+        SystemParameters.objects.filter(pk=1).update(face_match_min_similarity=Decimal("0.5000"))
+        next_id = str(uuid.uuid4())
+        response = self.client.post(
+            "/api/v2/detections/",
+            {
+                "schema_version": 1,
+                "type": "face",
+                "read_id": next_id,
+                "camera_id": "face-camera",
+                "timestamp": "2026-12-01T22:42:39.435Z",
+                "value": [1.0] + [0.0] * 127,
+                "confidence": 0.9,
+                "relational_id": "person-01",
+            },
+            format="json", HTTP_APIKEY="test-key",
+        )
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(PersonDetectionEvent.objects.get(event_id=next_id).person, person)
+        self.assertIsNone(PersonDetectionEvent.objects.get(event_id=first["event_id"]).person)
 
     def test_equal_best_score_chooses_smallest_uuid(self) -> None:
         vector = [1.0] + [0.0] * 127

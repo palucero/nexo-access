@@ -134,7 +134,7 @@ eventos anteriores que no conservaron las rutas, se busca el identificador de
 lectura en ese directorio al abrir la imagen; si falta o hay más de una
 coincidencia, se informa que no está disponible.
 El panel muestra las detecciones de patentes y personas por fecha de detección,
-ocho por página. Se pueden filtrar por fecha, cámara y tipo; los filtros se
+ocho por página por defecto. Se pueden filtrar por fecha, cámara y tipo; los filtros se
 mantienen al cambiar de página y durante la actualización automática. La fecha
 usa la zona horaria configurada en Django. La similitud facial no se muestra
 como confianza de detección.
@@ -159,6 +159,15 @@ resuelven por el menor UUID de persona. La validación precede a la comprobació
 de duplicados: un evento válido nuevo responde 202, uno repetido 200 y uno
 inválido 400. Si un vector registrado es inválido, se responde 503 sin guardar
 el evento.
+
+En **Configuración → Parametrización**, los usuarios del panel pueden modificar
+la similitud facial mínima y la cantidad de detecciones por página (1 a 100).
+Un umbral mayor exige más similitud y puede reducir coincidencias incorrectas,
+pero también aumentar los rechazos de rostros conocidos. Se aplica a nuevos
+eventos, sin recalcular detecciones anteriores. Hasta guardar por primera vez,
+el umbral se toma de `NEXO_FACE_MATCH_MIN_SIMILARITY` y el paginado usa 8 filas.
+Después de guardar, los valores persistidos prevalecen sobre la variable de
+entorno y se aplican sin reiniciar.
 
 El endpoint `POST /api/v2/detections/` recibe una detección por solicitud con
 el encabezado `apiKey: <API_KEY>`, configurado mediante la variable de entorno

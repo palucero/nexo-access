@@ -5,6 +5,33 @@ from ingestion.models import Camera
 from plates.models import ListVehicles, Vehicle, normalize_plate
 from rules.models import ActivationRule
 
+from .models import SystemParameters
+
+
+class SystemParametersForm(forms.ModelForm):
+    class Meta:
+        model = SystemParameters
+        fields = ["face_match_min_similarity", "recent_events_page_size"]
+        labels = {
+            "face_match_min_similarity": "Similitud facial mínima",
+            "recent_events_page_size": "Detecciones por página",
+        }
+        help_texts = {
+            "face_match_min_similarity": (
+                "Valor entre 0 y 1. Un valor mayor exige más similitud; "
+                "solo se aplica a nuevas detecciones."
+            ),
+            "recent_events_page_size": "Cantidad de filas por página, entre 1 y 100.",
+        }
+        widgets = {
+            "face_match_min_similarity": forms.NumberInput(
+                attrs={"min": "0", "max": "1", "step": "0.0001"}
+            ),
+            "recent_events_page_size": forms.NumberInput(
+                attrs={"min": "1", "max": "100", "step": "1"}
+            ),
+        }
+
 
 class RecentEventsFilterForm(forms.Form):
     date = forms.DateField(

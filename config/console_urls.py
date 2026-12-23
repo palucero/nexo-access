@@ -17,6 +17,7 @@ app_name = "console"
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
+    path("console/parameters/", views.system_parameters, name="system-parameters"),
     path("console/persons/", _person_list, name="person-list"),
     path("console/persons/new/", _person_form, name="person-create"),
     path("console/persons/<uuid:pk>/edit/", _person_form, name="person-edit"),
