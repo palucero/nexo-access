@@ -30,6 +30,30 @@ class DetectionEvent(models.Model):
         ordering = ["-received_at"]
 
 
+class PersonDetectionEvent(models.Model):
+    event_id = models.UUIDField(primary_key=True)
+    camera_id = models.CharField(max_length=128)
+    timestamp = models.DateTimeField()
+    person = models.ForeignKey(
+        "users.Person", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    similarity = models.DecimalField(max_digits=5, decimal_places=4, null=True)
+    person_image_uri = models.CharField(max_length=1024, null=True, blank=True)
+    face_image_uri = models.CharField(max_length=1024, null=True, blank=True)
+
+
+class V2DetectionEvent(models.Model):
+    read_id = models.CharField(max_length=128, unique=True)
+    schema_version = models.PositiveSmallIntegerField()
+    type = models.CharField(max_length=16)
+    camera_id = models.CharField(max_length=128)
+    timestamp = models.DateTimeField()
+    confidence = models.DecimalField(max_digits=5, decimal_places=4)
+    relational_id = models.CharField(max_length=128, db_index=True)
+    plate = models.CharField(max_length=15, blank=True)
+    received_at = models.DateTimeField(auto_now_add=True)
+
+
 class RejectedDetection(models.Model):
     read_id = models.CharField(max_length=128, blank=True)
     camera_id = models.CharField(max_length=128, blank=True)

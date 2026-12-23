@@ -1,15 +1,19 @@
 import logging
 import re
+from typing import Any
 
+from cryptography.fernet import InvalidToken
 from django.conf import settings
 from django.db import DatabaseError, transaction
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .authentication import BearerIntegrationPermission
-from .models import Camera, DetectionEvent, RejectedDetection
-from .serializers import DetectionEventSerializer
+from config.models import SystemParameters
+from .authentication import ApiKeyPermission, BearerIntegrationPermission
+from .face_matching import best_face_match, rounded_similarity
+from .models import Camera, DetectionEvent, PersonDetectionEvent, RejectedDetection, V2DetectionEvent
+from .serializers import DetectionEventSerializer, PersonDetectionEventSerializer, V2DetectionEventSerializer
 from rules.services import evaluate_detection
 
 
@@ -29,6 +33,8 @@ class DetectionEventView(APIView):
         event_type = (
             request.data.get("type") if isinstance(request.data, dict) else None
         )
+        if event_type == "person_face_detected":
+            return self._receive_person_event(request.data)
         if (
             isinstance(event_type, str)
             and event_type in IGNORED_EVENT_TYPES
@@ -91,7 +97,9 @@ class DetectionEventView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        data = serializer.validated_data
+        return self._persist_plate_event(serializer.validated_data)
+
+    def _persist_plate_event(self, data):
         try:
             with transaction.atomic():
                 self._register_camera(data["camera_id"])
@@ -154,6 +162,69 @@ class DetectionEventView(APIView):
             )
         return Response(
             {"detail": "event received", "read_id": event.read_id},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+    def _receive_person_event(self, payload: dict[str, Any]) -> Response:
+        serializer = PersonDetectionEventSerializer(data=payload)
+        if not serializer.is_valid():
+            try:
+                RejectedDetection.objects.create(
+                    read_id=self._safe_identifier(payload.get("event_id")),
+                    camera_id=self._safe_identifier(payload.get("camera_id")),
+                    reason_code="invalid_payload",
+                )
+            except DatabaseError:
+                logger.error("Failed to persist rejected face event")
+                return Response(
+                    {"detail": "event could not be persisted"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            logger.warning("Rejected face event")
+            return Response(
+                {"detail": "event rejected", "reason_code": "invalid_payload"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return self._persist_person_event(serializer.validated_data)
+
+    def _persist_person_event(self, data):
+        try:
+            with transaction.atomic():
+                event, created = PersonDetectionEvent.objects.get_or_create(
+                    event_id=data["event_id"],
+                    defaults={
+                        "camera_id": data["camera_id"],
+                        "timestamp": data["timestamp"],
+                        "person_image_uri": data.get("person_image_uri"),
+                        "face_image_uri": data.get("face_image_uri"),
+                    },
+                )
+                if created:
+                    person, similarity = best_face_match(data["face_embedding"])
+                    if similarity is not None:
+                        event.similarity = rounded_similarity(similarity)
+                        if similarity >= float(SystemParameters.current().face_match_min_similarity):
+                            event.person = person
+                    event.save(update_fields=["person", "similarity"])
+                    self._register_camera(data["camera_id"])
+        except (DatabaseError, InvalidToken, ValueError, UnicodeDecodeError):
+            logger.error(
+                "Failed to process face event",
+                extra={"event_id": str(data["event_id"])},
+            )
+            return Response(
+                {"detail": "event could not be processed"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        if not created:
+            return Response(
+                {"detail": "event already received", "event_id": str(event.event_id)},
+                status=status.HTTP_200_OK,
+            )
+        return Response(
+            {"detail": "event received", "event_id": str(event.event_id)},
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -224,3 +295,88 @@ class DetectionEventView(APIView):
         if isinstance(errors, (list, tuple)):
             return [cls._safe_validation_errors(detail) for detail in errors]
         return getattr(errors, "code", "invalid")
+
+
+class V2DetectionEventView(DetectionEventView):
+    authentication_classes = []
+    permission_classes = [ApiKeyPermission]
+
+    def post(self, request):
+        serializer = V2DetectionEventSerializer(data=request.data)
+        if not serializer.is_valid():
+            payload = request.data if isinstance(request.data, dict) else {}
+            try:
+                RejectedDetection.objects.create(
+                    read_id=self._safe_identifier(payload.get("read_id")),
+                    camera_id=self._safe_identifier(payload.get("camera_id")),
+                    reason_code="invalid_payload",
+                )
+            except DatabaseError:
+                logger.error("Failed to persist rejected detection")
+                return Response(
+                    {"detail": "event could not be persisted"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {"detail": "event rejected", "reason_code": "invalid_payload"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = serializer.validated_data
+        fields = {
+            "schema_version": data["schema_version"],
+            "type": data["type"],
+            "camera_id": data["camera_id"],
+            "timestamp": data["timestamp"],
+            "confidence": data["confidence"],
+            "relational_id": data["relational_id"],
+            "plate": data["value"] if data["type"] == "license_plate" else "",
+        }
+        try:
+            with transaction.atomic():
+                event, created = V2DetectionEvent.objects.get_or_create(
+                    read_id=data["read_id"], defaults=fields,
+                )
+                if not created:
+                    if any(getattr(event, key) != value for key, value in fields.items()):
+                        return Response(
+                            {"detail": "read_id already exists with different event data"},
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    return Response(
+                        {"detail": "event already received", "read_id": event.read_id},
+                        status=status.HTTP_200_OK,
+                    )
+
+                if data["type"] == "license_plate":
+                    response = self._persist_plate_event({
+                        "schema_version": data["schema_version"],
+                        "camera_id": data["camera_id"],
+                        "read_id": data["read_id"],
+                        "timestamp": data["timestamp"],
+                        "plate": data["value"],
+                        "valid": True,
+                        "confidence": data["confidence"],
+                    })
+                elif data["type"] == "face":
+                    response = self._persist_person_event({
+                        "event_id": data["read_id"],
+                        "camera_id": data["camera_id"],
+                        "timestamp": data["timestamp"],
+                        "face_embedding": data["value"],
+                    })
+                else:
+                    self._register_camera(data["camera_id"])
+                    response = Response(
+                        {"detail": "event received", "read_id": data["read_id"]},
+                        status=status.HTTP_202_ACCEPTED,
+                    )
+                if response.status_code >= 400:
+                    transaction.set_rollback(True)
+                return response
+        except DatabaseError:
+            logger.exception("Failed to persist v2 detection event")
+            return Response(
+                {"detail": "event could not be persisted"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )

@@ -1,17 +1,92 @@
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from datetime import datetime, timedelta, timezone as datetime_timezone
+import json
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from decimal import Decimal
 
 from actuators.models import Actuator, TasmotaAction
 from audit.models import OutboxItem
 from config.forms import ActivationRuleForm
-from ingestion.models import Camera, DetectionEvent
+from config.models import SystemParameters
+from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
+from users.models import Person
+
+
+@override_settings(NEXO_FACE_MATCH_MIN_SIMILARITY=0.73)
+class SystemParametersTests(TestCase):
+    url = "/console/parameters/"
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            username="operator", password="test-password", is_staff=True,
+        )
+        self.client.force_login(self.user)
+
+    def test_initial_defaults_follow_environment_without_creating_record(self):
+        response = self.client.get(self.url)
+        self.assertContains(response, "Parametrización")
+        self.assertEqual(
+            response.context["form"].initial["face_match_min_similarity"], Decimal("0.73")
+        )
+        self.assertEqual(response.context["form"].initial["recent_events_page_size"], 8)
+        self.assertFalse(SystemParameters.objects.exists())
+        self.assertContains(self.client.get("/"), 'href="/console/parameters/"')
+
+    def test_save_update_and_invalid_values(self):
+        response = self.client.post(self.url, {
+            "face_match_min_similarity": "0.8500", "recent_events_page_size": "5",
+        })
+        self.assertRedirects(response, self.url)
+        parameters = SystemParameters.objects.get()
+        self.assertEqual(parameters.face_match_min_similarity, Decimal("0.8500"))
+        self.assertEqual(parameters.recent_events_page_size, 5)
+        for similarity, page_size in (("-0.1", "5"), ("1.01", "5"), ("0.8", "0"), ("0.8", "101")):
+            response = self.client.post(self.url, {
+                "face_match_min_similarity": similarity, "recent_events_page_size": page_size,
+            })
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.context["form"].errors)
+            parameters.refresh_from_db()
+            self.assertEqual(parameters.face_match_min_similarity, Decimal("0.8500"))
+            self.assertEqual(parameters.recent_events_page_size, 5)
+        self.assertRedirects(self.client.post(self.url, {
+            "face_match_min_similarity": "0.6500", "recent_events_page_size": "3",
+        }), self.url)
+        self.assertEqual(SystemParameters.objects.count(), 1)
+        parameters.refresh_from_db()
+        self.assertEqual(parameters.face_match_min_similarity, Decimal("0.6500"))
+        self.assertEqual(parameters.recent_events_page_size, 3)
+
+    def test_requires_staff(self):
+        self.client.logout()
+        self.assertEqual(self.client.get(self.url).status_code, 302)
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.post(self.url, {
+            "face_match_min_similarity": "0.2", "recent_events_page_size": "5",
+        }).status_code, 302)
+        self.assertFalse(SystemParameters.objects.exists())
+
+    def test_page_size_applies_to_dashboard_and_refresh(self):
+        self.client.post(self.url, {
+            "face_match_min_similarity": "0.8", "recent_events_page_size": "2",
+        })
+        for index in range(3):
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timezone.now(),
+            )
+        for path in ("/", "/console/recent-events/"):
+            self.assertEqual(len(self.client.get(path).context["recent_events"]), 2)
+            self.assertEqual(len(self.client.get(path, {"page": 2}).context["recent_events"]), 1)
 
 
 class CameraCrudTests(TestCase):
@@ -181,6 +256,157 @@ class RecentEventsTableTests(TestCase):
         self.assertContains(response, "<strong>Modelo:</strong> Ka")
         self.assertContains(response, "<strong>Color:</strong> Rojo")
 
+    def test_recent_events_include_known_and_unknown_persons_in_detection_order(self):
+        plate = self.create_event()
+        now = timezone.now()
+        plate.timestamp = now - timedelta(seconds=2)
+        plate.save(update_fields=["timestamp"])
+        person = Person.objects.create(name="Ana", face_embedding=json.dumps([1.0] * 128))
+        known = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-known", timestamp=now,
+            person=person, similarity="0.9500",
+        )
+        unknown = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-unknown",
+            timestamp=now - timedelta(seconds=1), similarity="0.4000",
+        )
+
+        for path in ("/", "/console/recent-events/"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertContains(response, "<th>Tipo</th>")
+                self.assertContains(response, "<th>Identificación</th>")
+                content = response.content.decode()
+                self.assertLess(content.index("camera-known"), content.index("camera-unknown"))
+                self.assertLess(content.index("camera-unknown"), content.index("AB123CD"))
+                self.assertContains(response, "Ana")
+                self.assertContains(response, "Desconocido")
+                self.assertContains(response, f"/console/recent-person-events/{known.pk}/images/face/")
+                self.assertContains(response, f"/console/recent-person-events/{unknown.pk}/images/person/")
+                self.assertNotContains(response, "0.9500")
+
+    def test_recent_events_limit_applies_across_both_types(self):
+        now = timezone.now()
+        for index in range(9):
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id=f"person-{index}",
+                timestamp=now - timedelta(seconds=index),
+            )
+        plate = self.create_event()
+        plate.timestamp = now - timedelta(seconds=4, microseconds=1)
+        plate.save(update_fields=["timestamp"])
+        response = self.client.get("/console/recent-events/")
+        self.assertContains(response, "AB123CD")
+        self.assertContains(response, "person-6")
+        self.assertNotContains(response, "person-7")
+        self.assertNotContains(response, "person-8")
+
+    def test_pagination_covers_both_types_and_stable_timestamp_ties(self):
+        now = timezone.now()
+        for index in range(10):
+            event = self.create_event(plate=f"P{index:04}")
+            event.timestamp = now
+            event.save(update_fields=["timestamp"])
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id="camera-01", timestamp=now,
+            )
+
+        pages = []
+        for page_number in (1, 2, 3):
+            response = self.client.get("/console/recent-events/", {"page": page_number})
+            events = response.context["recent_events"]
+            pages.append([(event.get("is_person", False), str(event["id"])) for event in events])
+            self.assertEqual(response.context["recent_events_page"].number, page_number)
+        self.assertEqual([len(page) for page in pages], [8, 8, 4])
+        self.assertEqual(len(set(sum(pages, []))), 20)
+        self.assertTrue(any(kind for kind, _ in sum(pages, [])))
+        self.assertTrue(any(not kind for kind, _ in sum(pages, [])))
+
+    def test_filters_apply_to_both_types_before_pagination(self):
+        timestamp = datetime(2026, 12, 2, 1, 30, tzinfo=datetime_timezone.utc)
+        matching_plate = self.create_event()
+        matching_plate.timestamp = timestamp
+        matching_plate.save(update_fields=["timestamp"])
+        PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timestamp,
+        )
+        PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-02", timestamp=timestamp,
+        )
+        other_date = self.create_event(plate="XY987ZT")
+        other_date.timestamp = timestamp + timedelta(days=1)
+        other_date.save(update_fields=["timestamp"])
+
+        with timezone.override("America/Argentina/Buenos_Aires"):
+            filters = {"date": "2026-12-01", "camera": "camera-01"}
+            for path in ("/", "/console/recent-events/"):
+                response = self.client.get(path, filters)
+                self.assertEqual(len(response.context["recent_events"]), 2)
+                self.assertEqual(
+                    {event["type"] for event in response.context["recent_events"]},
+                    {"Patente", "Persona"},
+                )
+                for event_type, expected in (("plate", "Patente"), ("person", "Persona")):
+                    response = self.client.get(path, {**filters, "type": event_type})
+                    self.assertEqual(
+                        [event["type"] for event in response.context["recent_events"]], [expected]
+                    )
+
+    def test_pagination_links_keep_filters_and_invalid_filters_show_errors(self):
+        for index in range(9):
+            self.create_event(plate=f"P{index:04}")
+        response = self.client.get(
+            "/console/recent-events/", {"camera": "camera-01", "type": "plate"},
+        )
+        self.assertContains(response, "camera=camera-01&amp;type=plate&amp;page=2")
+        response = self.client.get("/", {"camera": "camera-01", "type": "plate", "page": 2})
+        self.assertEqual(len(response.context["recent_events"]), 1)
+        self.assertContains(response, "camera=camera-01&amp;type=plate&amp;page=1")
+
+        response = self.client.get("/console/recent-events/", {"date": "invalid"})
+        self.assertContains(response, "Ingresa una fecha válida.")
+        self.assertEqual(response.context["recent_events"], [])
+        response = self.client.get("/console/recent-events/", {"type": "invalid"})
+        self.assertContains(response, "Selecciona un tipo válido.")
+        self.assertEqual(response.context["recent_events"], [])
+
+    def test_person_images_are_served_safely_from_configured_root(self):
+        event = PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timezone.now(),
+        )
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_dir = root / "2026" / "12" / "11" / "camera-01"
+            image_dir.mkdir(parents=True)
+            for kind in ("face", "person"):
+                image = image_dir / f"{event.event_id}_{kind}.jpg"
+                image.write_bytes(f"{kind} image".encode())
+                setattr(event, f"{kind}_image_uri", str(image.relative_to(root)))
+            event.save()
+            with override_settings(DETECTION_IMAGES_ROOT=root):
+                for kind in ("face", "person"):
+                    url = f"/console/recent-person-events/{event.pk}/images/{kind}/"
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(b"".join(response.streaming_content), f"{kind} image".encode())
+                    self.assertEqual(response["Content-Type"], "image/jpeg")
+                event.face_image_uri = f"../{event.event_id}_face.jpg"
+                event.save()
+                url = f"/console/recent-person-events/{event.pk}/images/face/"
+                self.assertEqual(self.client.get(url).status_code, 404)
+                event.face_image_uri = str(image_dir / f"{event.event_id}_person.jpg")
+                event.save()
+                self.assertEqual(self.client.get(url).status_code, 404)
+                event.face_image_uri = None
+                event.save()
+                self.assertEqual(self.client.get(url).status_code, 404)
+                self.assertEqual(
+                    self.client.get(f"/console/recent-person-events/{event.pk}/images/plate/").status_code,
+                    404,
+                )
+                self.client.logout()
+                self.assertEqual(self.client.get(url).status_code, 302)
+
     def test_event_images_are_served_from_configured_root(self):
         event = self.create_event()
         with TemporaryDirectory() as directory:
@@ -341,6 +567,9 @@ class RecentEventsRefreshTests(TestCase):
         self.assertContains(response, 'id="recent-events"')
         self.assertContains(response, 'data-refresh-url="/console/recent-events/"')
         self.assertContains(response, "setTimeout(refreshRecentEvents, interval)")
+        self.assertContains(response, "refreshUrl.search = window.location.search")
+        self.assertContains(response, "panel.contains(document.activeElement)")
+        self.assertContains(response, "hasPendingFilters(panel)")
 
     def test_refresh_endpoint_returns_newly_processed_detection(self):
         DetectionEvent.objects.create(
