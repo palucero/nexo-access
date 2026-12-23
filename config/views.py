@@ -1,13 +1,16 @@
 from collections import defaultdict
 from pathlib import Path, PureWindowsPath
 import re
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import CharField, Count, F, Q, Value
 from django.db.models.deletion import ProtectedError
+from django.db.models.functions import Cast
 from django.http import FileResponse, Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
@@ -19,7 +22,10 @@ from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 
-from .forms import ActivationRuleForm, CameraForm, ListVehiclesForm, VehicleForm
+from .forms import (
+    ActivationRuleForm, CameraForm, ListVehiclesForm, RecentEventsFilterForm,
+    VehicleForm,
+)
 
 OUTBOX_STATUS_TITLES = {
     OutboxItem.Status.PENDING: "Pendiente de envío",
@@ -43,24 +49,58 @@ def dashboard(request):
         "failed_count": OutboxItem.objects.filter(
             status=OutboxItem.Status.FAILED
         ).count(),
-        **_recent_events_context(),
+        **_recent_events_context(request),
     }
     return render(request, "console/dashboard.html", context)
 
 
-def _recent_events_context():
-    plates = list(DetectionEvent.objects.order_by("-timestamp", "-id")[:8])
-    persons = list(
-        PersonDetectionEvent.objects.select_related("person")
-        .defer("person__face_embedding")
-        .order_by("-timestamp", "-event_id")[:8]
-    )
-    combined = (
-        [(event.timestamp, "plate", str(event.id), event) for event in plates]
-        + [(event.timestamp, "person", str(event.event_id), event) for event in persons]
-    )
-    combined.sort(key=lambda row: row[:3], reverse=True)
-    selected = combined[:8]
+def _recent_events_context(request):
+    form = RecentEventsFilterForm(request.GET)
+    plates = DetectionEvent.objects.all()
+    persons = PersonDetectionEvent.objects.all()
+    if form.is_valid():
+        filters = form.cleaned_data
+        if filters["date"]:
+            plates = plates.filter(timestamp__date=filters["date"])
+            persons = persons.filter(timestamp__date=filters["date"])
+        if filters["camera"]:
+            plates = plates.filter(camera_id=filters["camera"])
+            persons = persons.filter(camera_id=filters["camera"])
+        if filters["type"] == "plate":
+            persons = persons.none()
+        elif filters["type"] == "person":
+            plates = plates.none()
+    else:
+        plates = plates.none()
+        persons = persons.none()
+
+    def event_keys(queryset, kind):
+        return (
+            queryset.order_by()
+            .annotate(kind=Value(kind, output_field=CharField()), sort_id=Cast("pk", CharField()))
+            .values_list("timestamp", "kind", "sort_id")
+        )
+
+    combined = event_keys(plates, "plate").union(
+        event_keys(persons, "person"), all=True
+    ).order_by("-timestamp", "-kind", "-sort_id")
+    page = Paginator(combined, 8).get_page(request.GET.get("page"))
+    keys = list(page.object_list)
+    plate_ids = [identifier for _, kind, identifier in keys if kind == "plate"]
+    person_ids = [UUID(identifier) for _, kind, identifier in keys if kind == "person"]
+    plates_by_id = {str(event.pk): event for event in DetectionEvent.objects.filter(pk__in=plate_ids)}
+    persons_by_id = {
+        str(event.pk): event
+        for event in PersonDetectionEvent.objects.filter(pk__in=person_ids)
+        .select_related("person").defer("person__face_embedding")
+    }
+    selected = [
+        (timestamp, kind, identifier, event)
+        for timestamp, kind, identifier in keys
+        if (event := (plates_by_id if kind == "plate" else persons_by_id).get(
+            identifier if kind == "plate" else str(UUID(identifier))
+        ))
+    ]
     events = [event for _, kind, _, event in selected if kind == "plate"]
     vehicles_by_plate = {
         vehicle.plate: vehicle
@@ -141,7 +181,16 @@ def _recent_events_context():
                 ),
             }
         )
-    return {"recent_events": rows}
+    query = request.GET.copy()
+    query.pop("page", None)
+    encoded_query = query.urlencode()
+    return {
+        "recent_events": rows,
+        "recent_events_filter": form,
+        "recent_events_cameras": Camera.objects.order_by("name"),
+        "recent_events_page": page,
+        "recent_events_query": f"{encoded_query}&" if encoded_query else "",
+    }
 
 
 def _event_actions(outbox_items, camera_rules):
@@ -243,7 +292,7 @@ def dashboard_recent_events(request):
     return render(
         request,
         "console/_recent_events.html",
-        _recent_events_context(),
+        _recent_events_context(request),
     )
 
 

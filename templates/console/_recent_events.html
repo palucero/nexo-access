@@ -8,6 +8,20 @@
       <h2>Detecciones recientes</h2>
     </div>
   </div>
+  <form class="event-filters" method="get" action="{% url 'console:dashboard' %}#recent-events">
+    {% for field in recent_events_filter %}
+      <div>
+        {{ field.label_tag }}
+        {{ field }}
+        {{ field.errors }}
+      </div>
+    {% endfor %}
+    <datalist id="recent-event-cameras">
+      {% for camera in recent_events_cameras %}<option value="{{ camera.name }}">{% endfor %}
+    </datalist>
+    <button class="button primary" type="submit">Buscar</button>
+    <a class="button secondary" href="{% url 'console:dashboard' %}#recent-events">Limpiar</a>
+  </form>
   {% if recent_events %}
     <div class="table-wrap events-wrap">
       <table>
@@ -70,6 +84,17 @@
       </table>
     </div>
   {% else %}
-    <p class="empty-state">Todavía no hay detecciones recibidas.</p>
+    <p class="empty-state">No se encontraron detecciones.</p>
+  {% endif %}
+  {% if recent_events_page.paginator.num_pages > 1 %}
+    <nav class="event-pagination" aria-label="Paginación de detecciones">
+      {% if recent_events_page.has_previous %}
+        <a href="{% url 'console:dashboard' %}?{{ recent_events_query }}page={{ recent_events_page.previous_page_number }}#recent-events">Anterior</a>
+      {% endif %}
+      <span>Página {{ recent_events_page.number }} de {{ recent_events_page.paginator.num_pages }}</span>
+      {% if recent_events_page.has_next %}
+        <a href="{% url 'console:dashboard' %}?{{ recent_events_query }}page={{ recent_events_page.next_page_number }}#recent-events">Siguiente</a>
+      {% endif %}
+    </nav>
   {% endif %}
 </section>

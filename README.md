@@ -133,8 +133,11 @@ a las imágenes y las rutas deben permanecer dentro de ese directorio. En
 eventos anteriores que no conservaron las rutas, se busca el identificador de
 lectura en ese directorio al abrir la imagen; si falta o hay más de una
 coincidencia, se informa que no está disponible.
-El panel reúne las ocho detecciones más recientes de patentes y personas por
-fecha de detección; la similitud facial no se muestra como confianza de detección.
+El panel muestra las detecciones de patentes y personas por fecha de detección,
+ocho por página. Se pueden filtrar por fecha, cámara y tipo; los filtros se
+mantienen al cambiar de página y durante la actualización automática. La fecha
+usa la zona horaria configurada en Django. La similitud facial no se muestra
+como confianza de detección.
 
 La respuesta `202` confirma una nueva detección persistida; `200` confirma un
 `read_id` ya recibido, y `409` indica que se reutilizó un `read_id` con datos

@@ -159,13 +159,27 @@
         if (opener && opener.isConnected) opener.focus();
       });
 
+      function hasPendingFilters(panel) {
+        return Array.from(panel.querySelectorAll(".event-filters input, .event-filters select"))
+          .some((field) => {
+            if (field.tagName === "SELECT") {
+              const selected = Array.from(field.options).find((option) => option.defaultSelected);
+              return field.value !== (selected ? selected.value : field.options[0].value);
+            }
+            return field.value !== field.defaultValue;
+          });
+      }
+
       async function refreshRecentEvents() {
         const panel = document.getElementById("recent-events");
         if (!panel) return;
 
-        if (document.visibilityState === "visible" && !panel.matches(":hover") && !dialog.open) {
+        if (document.visibilityState === "visible" && !panel.matches(":hover") &&
+            !panel.contains(document.activeElement) && !hasPendingFilters(panel) && !dialog.open) {
           try {
-            const response = await fetch(panel.dataset.refreshUrl, {
+            const refreshUrl = new URL(panel.dataset.refreshUrl, window.location.origin);
+            refreshUrl.search = window.location.search;
+            const response = await fetch(refreshUrl, {
               cache: "no-store",
               headers: { "X-Requested-With": "XMLHttpRequest" }
             });
@@ -181,7 +195,10 @@
             if (!updatedPanel) {
               throw new Error("Recent events response did not contain its panel");
             }
-            if (!dialog.open) panel.replaceWith(updatedPanel);
+            if (!dialog.open && !panel.matches(":hover") &&
+                !panel.contains(document.activeElement) && !hasPendingFilters(panel)) {
+              panel.replaceWith(updatedPanel);
+            }
           } catch (error) {
             console.error(error);
           }

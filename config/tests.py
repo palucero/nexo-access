@@ -1,7 +1,7 @@
 from unittest.mock import patch
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone as datetime_timezone
 import json
 import uuid
 
@@ -230,6 +230,75 @@ class RecentEventsTableTests(TestCase):
         self.assertNotContains(response, "person-7")
         self.assertNotContains(response, "person-8")
 
+    def test_pagination_covers_both_types_and_stable_timestamp_ties(self):
+        now = timezone.now()
+        for index in range(10):
+            event = self.create_event(plate=f"P{index:04}")
+            event.timestamp = now
+            event.save(update_fields=["timestamp"])
+            PersonDetectionEvent.objects.create(
+                event_id=uuid.uuid4(), camera_id="camera-01", timestamp=now,
+            )
+
+        pages = []
+        for page_number in (1, 2, 3):
+            response = self.client.get("/console/recent-events/", {"page": page_number})
+            events = response.context["recent_events"]
+            pages.append([(event.get("is_person", False), str(event["id"])) for event in events])
+            self.assertEqual(response.context["recent_events_page"].number, page_number)
+        self.assertEqual([len(page) for page in pages], [8, 8, 4])
+        self.assertEqual(len(set(sum(pages, []))), 20)
+        self.assertTrue(any(kind for kind, _ in sum(pages, [])))
+        self.assertTrue(any(not kind for kind, _ in sum(pages, [])))
+
+    def test_filters_apply_to_both_types_before_pagination(self):
+        timestamp = datetime(2026, 12, 2, 1, 30, tzinfo=datetime_timezone.utc)
+        matching_plate = self.create_event()
+        matching_plate.timestamp = timestamp
+        matching_plate.save(update_fields=["timestamp"])
+        PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timestamp,
+        )
+        PersonDetectionEvent.objects.create(
+            event_id=uuid.uuid4(), camera_id="camera-02", timestamp=timestamp,
+        )
+        other_date = self.create_event(plate="XY987ZT")
+        other_date.timestamp = timestamp + timedelta(days=1)
+        other_date.save(update_fields=["timestamp"])
+
+        with timezone.override("America/Argentina/Buenos_Aires"):
+            filters = {"date": "2026-12-01", "camera": "camera-01"}
+            for path in ("/", "/console/recent-events/"):
+                response = self.client.get(path, filters)
+                self.assertEqual(len(response.context["recent_events"]), 2)
+                self.assertEqual(
+                    {event["type"] for event in response.context["recent_events"]},
+                    {"Patente", "Persona"},
+                )
+                for event_type, expected in (("plate", "Patente"), ("person", "Persona")):
+                    response = self.client.get(path, {**filters, "type": event_type})
+                    self.assertEqual(
+                        [event["type"] for event in response.context["recent_events"]], [expected]
+                    )
+
+    def test_pagination_links_keep_filters_and_invalid_filters_show_errors(self):
+        for index in range(9):
+            self.create_event(plate=f"P{index:04}")
+        response = self.client.get(
+            "/console/recent-events/", {"camera": "camera-01", "type": "plate"},
+        )
+        self.assertContains(response, "camera=camera-01&amp;type=plate&amp;page=2")
+        response = self.client.get("/", {"camera": "camera-01", "type": "plate", "page": 2})
+        self.assertEqual(len(response.context["recent_events"]), 1)
+        self.assertContains(response, "camera=camera-01&amp;type=plate&amp;page=1")
+
+        response = self.client.get("/console/recent-events/", {"date": "invalid"})
+        self.assertContains(response, "Ingresa una fecha válida.")
+        self.assertEqual(response.context["recent_events"], [])
+        response = self.client.get("/console/recent-events/", {"type": "invalid"})
+        self.assertContains(response, "Selecciona un tipo válido.")
+        self.assertEqual(response.context["recent_events"], [])
+
     def test_person_images_are_served_safely_from_configured_root(self):
         event = PersonDetectionEvent.objects.create(
             event_id=uuid.uuid4(), camera_id="camera-01", timestamp=timezone.now(),
@@ -427,6 +496,9 @@ class RecentEventsRefreshTests(TestCase):
         self.assertContains(response, 'id="recent-events"')
         self.assertContains(response, 'data-refresh-url="/console/recent-events/"')
         self.assertContains(response, "setTimeout(refreshRecentEvents, interval)")
+        self.assertContains(response, "refreshUrl.search = window.location.search")
+        self.assertContains(response, "panel.contains(document.activeElement)")
+        self.assertContains(response, "hasPendingFilters(panel)")
 
     def test_refresh_endpoint_returns_newly_processed_detection(self):
         DetectionEvent.objects.create(

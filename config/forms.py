@@ -6,6 +6,25 @@ from plates.models import ListVehicles, Vehicle, normalize_plate
 from rules.models import ActivationRule
 
 
+class RecentEventsFilterForm(forms.Form):
+    date = forms.DateField(
+        required=False,
+        label="Fecha",
+        widget=forms.DateInput(attrs={"type": "date"}),
+        error_messages={"invalid": "Ingresa una fecha válida."},
+    )
+    camera = forms.CharField(
+        required=False, max_length=128, label="Cámara",
+        widget=forms.TextInput(attrs={"list": "recent-event-cameras"}),
+    )
+    type = forms.ChoiceField(
+        required=False,
+        label="Tipo",
+        choices=(("", "Todos"), ("plate", "Patente"), ("person", "Persona")),
+        error_messages={"invalid_choice": "Selecciona un tipo válido."},
+    )
+
+
 class CameraForm(forms.ModelForm):
     class Meta:
         model = Camera
