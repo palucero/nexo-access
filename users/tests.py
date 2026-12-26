@@ -39,7 +39,7 @@ class ConsoleViewTests(TestCase):
             camera_id="camera-01",
             read_id="read-ui-01",
             timestamp="2026-12-01T19:42:39.435-03:00",
-            plate="AB123CD",
+            data="AB123CD",
             valid=True,
             confidence="0.9000",
         )
@@ -57,7 +57,7 @@ class ConsoleViewTests(TestCase):
         headings = (
             "Recibida",
             "Cámara",
-            "Patente",
+            "Identificación",
             "Válida",
             "Confianza",
             "Lista",

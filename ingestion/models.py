@@ -15,15 +15,21 @@ class Camera(models.Model):
 
 
 class DetectionEvent(models.Model):
+    class Type(models.TextChoices):
+        VEHICLE = "vehicle", "Vehicle"
+        PERSON = "person", "Person"
+
+    type = models.CharField(max_length=7, choices=Type.choices, default=Type.VEHICLE)
     schema_version = models.PositiveSmallIntegerField()
     camera_id = models.CharField(max_length=128)
     read_id = models.CharField(max_length=128, unique=True)
     timestamp = models.DateTimeField()
-    plate = models.CharField(max_length=15)
+    data = models.JSONField(null=True, blank=True)
     valid = models.BooleanField()
     confidence = models.DecimalField(max_digits=5, decimal_places=4)
     plate_image_uri = models.CharField(max_length=1024, blank=True)
     vehicle_image_uri = models.CharField(max_length=1024, blank=True)
+    image = models.BinaryField(null=True, blank=True)
     received_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

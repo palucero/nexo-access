@@ -8,7 +8,7 @@ from django.contrib.admin.views.decorators import staff_member_required
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Q
 from django.db.models.deletion import ProtectedError
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
@@ -49,11 +49,14 @@ def dashboard(request):
 
 
 def _recent_events_context():
-    events = list(DetectionEvent.objects.order_by("-received_at")[:8])
+    events = list(DetectionEvent.objects.defer("image").order_by("-received_at")[:8])
     vehicles_by_plate = {
         vehicle.plate: vehicle
         for vehicle in Vehicle.objects.filter(
-            plate__in={event.plate for event in events}
+            plate__in={
+                event.data for event in events
+                if event.type == DetectionEvent.Type.VEHICLE and event.data
+            }
         ).prefetch_related("vehicle_lists")
     }
 
@@ -82,7 +85,7 @@ def _recent_events_context():
 
     rows = []
     for event in events:
-        vehicle = vehicles_by_plate.get(event.plate)
+        vehicle = vehicles_by_plate.get(event.data) if event.type == DetectionEvent.Type.VEHICLE else None
         details = []
         if vehicle is not None:
             details = [
@@ -99,7 +102,7 @@ def _recent_events_context():
                 "id": event.id,
                 "received_at": event.received_at,
                 "camera_id": event.camera_id,
-                "plate": event.plate,
+                "plate": event.data if event.type == DetectionEvent.Type.VEHICLE and event.data else "Desconocido",
                 "valid": event.valid,
                 "confidence": event.confidence,
                 "details": details,
@@ -111,7 +114,7 @@ def _recent_events_context():
                 "actions": _event_actions(
                     outbox_by_event[event.id],
                     rules_by_camera[event.camera_id],
-                ),
+                ) if event.type == DetectionEvent.Type.VEHICLE else [],
             }
         )
     return {"recent_events": rows}
@@ -154,6 +157,8 @@ def _event_actions(outbox_items, camera_rules):
 @require_POST
 def execute_event_action(request, event_id, rule_id):
     event = get_object_or_404(DetectionEvent, pk=event_id)
+    if event.type != DetectionEvent.Type.VEHICLE:
+        raise Http404
     rule = get_object_or_404(
         ActivationRule.objects.select_related("actuator", "action", "camera"),
         pk=rule_id,
@@ -222,10 +227,19 @@ def dashboard_recent_events(request):
 
 @staff_member_required(login_url="/admin/login/")
 def detection_image(request, event_id, kind):
-    suffixes = {"plate": ("_plate.png", "image/png"), "vehicle": ("_vehicle.jpg", "image/jpeg")}
+    suffixes = {"vehicle": ("_vehicle.jpg", "image/jpeg")}
     if kind not in suffixes:
         raise Http404
     event = get_object_or_404(DetectionEvent, pk=event_id)
+    if event.image:
+        response = HttpResponse(bytes(event.image), content_type="image/jpeg")
+        if request.GET.get("download") == "1":
+            response["Content-Disposition"] = f'attachment; filename="detection-{event.id}.jpg"'
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        return response
+    if event.type != DetectionEvent.Type.VEHICLE:
+        raise Http404
     suffix, content_type = suffixes[kind]
     root = Path(settings.DETECTION_IMAGES_ROOT).resolve()
     uri = getattr(event, f"{kind}_image_uri")

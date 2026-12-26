@@ -153,7 +153,7 @@ class RecentEventsTableTests(TestCase):
             camera_id=camera_id,
             read_id=f"read-{plate}-{camera_id}",
             timestamp=timezone.now(),
-            plate=plate,
+            data=plate or None,
             valid=True,
             confidence="0.9876",
         )
@@ -187,21 +187,50 @@ class RecentEventsTableTests(TestCase):
             root = Path(directory)
             image_dir = root / "2026" / "12" / "11" / "camera-01"
             image_dir.mkdir(parents=True)
-            image = image_dir / f"{event.read_id}_plate.png"
-            image.write_bytes(b"plate image")
-            event.plate_image_uri = rf"data\images\2026\12\11\camera-01\{image.name}"
+            image = image_dir / f"{event.read_id}_vehicle.jpg"
+            image.write_bytes(b"vehicle image")
+            event.vehicle_image_uri = rf"data\images\2026\12\11\camera-01\{image.name}"
             event.save()
             with override_settings(DETECTION_IMAGES_ROOT=root):
                 table = self.client.get("/console/recent-events/")
-                self.assertContains(table, f"/console/recent-events/{event.id}/images/plate/")
-                response = self.client.get(f"/console/recent-events/{event.id}/images/plate/")
+                self.assertContains(table, f"/console/recent-events/{event.id}/images/vehicle/")
+                self.assertNotContains(table, f"/console/recent-events/{event.id}/images/plate/")
+                response = self.client.get(f"/console/recent-events/{event.id}/images/vehicle/")
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(b"".join(response.streaming_content), b"plate image")
-                self.assertEqual(response["Content-Type"], "image/png")
-                download = self.client.get(f"/console/recent-events/{event.id}/images/plate/?download=1")
+                self.assertEqual(b"".join(response.streaming_content), b"vehicle image")
+                self.assertEqual(response["Content-Type"], "image/jpeg")
+                download = self.client.get(f"/console/recent-events/{event.id}/images/vehicle/?download=1")
                 self.assertEqual(b"".join(download.streaming_content), image.read_bytes())
                 self.assertEqual(download["Content-Disposition"], f'attachment; filename="{image.name}"')
-                self.assertEqual(self.client.get(f"/console/recent-events/{event.id}/images/vehicle/").status_code, 404)
+                self.assertEqual(self.client.get(f"/console/recent-events/{event.id}/images/plate/").status_code, 404)
+
+    def test_person_image_and_unknown_identification(self):
+        event = self.create_event(plate="")
+        event.type = "person"
+        event.data = [0.123456] * 128
+        event.image = b"\xff\xd8\xffimage\xff\xd9"
+        event.save()
+        table = self.client.get("/console/recent-events/")
+        self.assertContains(table, "Desconocido")
+        self.assertNotContains(table, "0.123456")
+        self.assertContains(table, "Ver imagen")
+        self.assertNotContains(table, "Ver imágenes")
+        response = self.client.get(f"/console/recent-events/{event.id}/images/vehicle/")
+        self.assertEqual(response.content, bytes(event.image))
+        self.assertEqual(response["Content-Type"], "image/jpeg")
+        dashboard = self.client.get("/")
+        self.assertContains(dashboard, "Imagen de la detección")
+        self.assertNotContains(dashboard, "Imágenes de la detección")
+        self.assertEqual(dashboard.content.decode().count('<img alt="Imagen de la detección">'), 1)
+        rule = self.create_rule()
+        self.assertNotContains(table, "action-run")
+        response = self.client.post(f"/console/recent-events/{event.id}/rules/{rule.id}/execute/")
+        self.assertEqual(response.status_code, 404)
+        self.assertFalse(OutboxItem.objects.exists())
+
+    def test_vehicle_without_plate_is_unknown(self):
+        self.create_event(plate="")
+        self.assertContains(self.client.get("/console/recent-events/"), "Desconocido")
 
     def test_legacy_image_lookup_and_invalid_paths(self):
         event = self.create_event()
@@ -348,7 +377,7 @@ class RecentEventsRefreshTests(TestCase):
             camera_id="camera-live",
             read_id="read-live",
             timestamp=timezone.now(),
-            plate="AB123CD",
+            data="AB123CD",
             valid=True,
             confidence="0.9876",
         )

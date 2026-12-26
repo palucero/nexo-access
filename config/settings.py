@@ -129,6 +129,9 @@ DETECTION_IMAGES_ROOT = Path(env(
     "DETECTION_IMAGES_ROOT",
     default=str(BASE_DIR.parent / "plate-recognition" / "data" / "images"),
 ))
+DATA_UPLOAD_MAX_MEMORY_SIZE = env.int(
+    "DATA_UPLOAD_MAX_MEMORY_SIZE", default=34 * 1024 * 1024
+)
 
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field

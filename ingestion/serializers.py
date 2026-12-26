@@ -1,4 +1,8 @@
+import base64
+import binascii
+import math
 import re
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal, DecimalException, ROUND_HALF_UP, localcontext
 from zoneinfo import ZoneInfo
 
@@ -51,9 +55,47 @@ def normalize_plate(value):
     return normalized
 
 
+def normalize_detection_data(kind, value):
+    if value is None:
+        return None
+    if kind == "vehicle":
+        if not isinstance(value, str) or len(value) > 64:
+            raise serializers.ValidationError({"data": "expected a plate string"})
+        if not value:
+            return None
+        return normalize_plate(value)
+    if kind == "person":
+        if value == []:
+            return None
+        if (
+            not isinstance(value, list)
+            or len(value) != 128
+            or any(
+                isinstance(item, bool)
+                or not isinstance(item, (int, float))
+                or (isinstance(item, float) and not math.isfinite(item))
+                or (isinstance(item, int) and abs(item) > 10**308)
+                for item in value
+            )
+        ):
+            raise serializers.ValidationError({"data": "expected 128 finite numbers"})
+        return value
+    raise serializers.ValidationError({"type": "unsupported detection type"})
+
+
+def extract_detection_data(source, kind):
+    legacy_key = "embedding" if kind == "person" else "plate"
+    if "data" in source:
+        value = normalize_detection_data(kind, source["data"])
+        if legacy_key in source and value != normalize_detection_data(kind, source[legacy_key]):
+            raise serializers.ValidationError({"data": f"conflicts with {legacy_key}"})
+        return value
+    return normalize_detection_data(kind, source.get(legacy_key))
+
+
 class DetectionEnvelopeSerializer(serializers.Serializer):
     schema_version = serializers.IntegerField()
-    type = serializers.ChoiceField(choices=("plate_read",))
+    type = serializers.ChoiceField(choices=("plate_read", "vehicle"))
     source_id = serializers.CharField(max_length=128, allow_blank=False)
     ts = serializers.CharField()
     wall_time = serializers.CharField()
@@ -79,18 +121,46 @@ def wall_time_to_argentina(value):
 
 
 class DetectionEventSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=("vehicle", "person"), default="vehicle")
     schema_version = serializers.IntegerField()
     camera_id = serializers.CharField(max_length=128, allow_blank=False)
     read_id = serializers.CharField(max_length=128, allow_blank=False)
     timestamp = serializers.CharField()
-    plate = serializers.CharField(max_length=64, allow_blank=False)
+    data = serializers.JSONField(required=False, allow_null=True, default=None)
     valid = serializers.BooleanField()
     confidence = ConfidenceField()
-    plate_image_uri = serializers.CharField(max_length=1024, required=False, allow_blank=True, allow_null=True)
     vehicle_image_uri = serializers.CharField(max_length=1024, required=False, allow_blank=True, allow_null=True)
 
+    def _mobile_event(self, data):
+        mobile = MobileDetectionSerializer(data=data)
+        mobile.is_valid(raise_exception=True)
+        source = mobile.validated_data
+        try:
+            timestamp = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(
+                milliseconds=source["timestamp"]
+            )
+        except OverflowError as error:
+            raise serializers.ValidationError({"timestamp": "invalid timestamp"}) from error
+        normalized = {
+            "type": source["type"],
+            "schema_version": SUPPORTED_SCHEMA_VERSION,
+            "camera_id": source["camera"],
+            "read_id": str(source["relational_id"]),
+            "timestamp": timestamp.astimezone(ARGENTINA_TIMEZONE).strftime(
+                "%Y-%m-%dT%H:%M:%S.%f"
+            )[:-3],
+            "data": source["data"],
+            "valid": bool(source["data"]),
+            "confidence": source["confidence"],
+        }
+        validated = super().to_internal_value(normalized)
+        validated["image"] = source["image"]
+        return validated
+
     def to_internal_value(self, data):
-        if isinstance(data, dict) and "type" in data:
+        if isinstance(data, dict) and "relational_id" in data:
+            return self._mobile_event(data)
+        if isinstance(data, dict) and "type" in data and "read" in data:
             envelope = DetectionEnvelopeSerializer(data=data)
             if not envelope.is_valid():
                 raise serializers.ValidationError(envelope.errors)
@@ -105,14 +175,14 @@ class DetectionEventSerializer(serializers.Serializer):
                 ) from error
 
             normalized = {
+                "type": "vehicle",
                 "schema_version": read.get("schema_version"),
                 "camera_id": read.get("camera_id"),
                 "read_id": read.get("read_id"),
                 "timestamp": timestamp,
-                "plate": read.get("plate"),
+                "data": extract_detection_data(read, "vehicle"),
                 "valid": read.get("valid"),
                 "confidence": read.get("confidence"),
-                "plate_image_uri": read.get("plate_image_uri"),
                 "vehicle_image_uri": read.get("vehicle_image_uri"),
             }
             validated = super().to_internal_value(normalized)
@@ -122,6 +192,11 @@ class DetectionEventSerializer(serializers.Serializer):
                 )
             return validated
 
+        if isinstance(data, dict) and data.get("type") == "person":
+            raise serializers.ValidationError({"type": "person requires the mobile event format"})
+        if isinstance(data, dict) and data.get("type", "vehicle") == "vehicle":
+            data = dict(data)
+            data["data"] = extract_detection_data(data, "vehicle")
         return super().to_internal_value(data)
 
     def validate_schema_version(self, value):
@@ -148,10 +223,58 @@ class DetectionEventSerializer(serializers.Serializer):
             raise serializers.ValidationError("invalid timestamp")
         return parsed
 
-    def validate_plate(self, value):
-        return normalize_plate(value)
-
     def validate_confidence(self, value):
         if value < Decimal("0") or value > Decimal("1"):
             raise serializers.ValidationError("confidence must be between 0 and 1")
         return value
+
+    def validate(self, attrs):
+        attrs["data"] = normalize_detection_data(attrs["type"], attrs["data"])
+        if not attrs["data"]:
+            attrs["valid"] = False
+        return attrs
+
+
+class MobileDetectionSerializer(serializers.Serializer):
+    type = serializers.ChoiceField(choices=("vehicle", "person"))
+    timestamp = serializers.IntegerField(min_value=0)
+    camera = serializers.CharField(max_length=128, allow_blank=False)
+    relational_id = serializers.UUIDField()
+    confidence = ConfidenceField()
+    image = serializers.CharField(trim_whitespace=False)
+    data = serializers.JSONField(required=False, allow_null=True)
+    plate = serializers.CharField(max_length=64, required=False, allow_blank=True, allow_null=True, default="")
+    embedding = serializers.ListField(
+        child=serializers.FloatField(), required=False, allow_empty=True, allow_null=True
+    )
+    embeddingDimension = serializers.IntegerField(required=False)
+
+    def validate_image(self, value):
+        if len(value) > 32 * 1024 * 1024:
+            raise serializers.ValidationError("image exceeds the maximum size")
+        try:
+            image = base64.b64decode(value, validate=True)
+        except (ValueError, binascii.Error) as error:
+            raise serializers.ValidationError("image must be base64") from error
+        if not image.startswith(b"\xff\xd8\xff") or not image.endswith(b"\xff\xd9"):
+            raise serializers.ValidationError("image must be JPEG")
+        return image
+
+    def validate(self, attrs):
+        kind = attrs["type"]
+        if kind == "person" and attrs["plate"]:
+            raise serializers.ValidationError({"plate": "not applicable to person"})
+        if kind == "vehicle" and attrs.get("embedding"):
+            raise serializers.ValidationError({"embedding": "not applicable to vehicle"})
+        # A defaulted legacy field must not conflict with the new field.
+        if kind == "vehicle" and not attrs["plate"] and "plate" not in self.initial_data:
+            attrs.pop("plate")
+        attrs["data"] = extract_detection_data(attrs, kind)
+        if (
+            kind == "person"
+            and attrs["data"]
+            and "embeddingDimension" in attrs
+            and attrs["embeddingDimension"] != 128
+        ):
+            raise serializers.ValidationError({"embeddingDimension": "expected 128"})
+        return attrs

@@ -47,10 +47,12 @@ class DetectionEventView(APIView):
         ):
             source = request.data["read"]
         read_id = (
-            source.get("read_id") if isinstance(source, dict) else None
+            source.get("read_id") or source.get("relational_id")
+            if isinstance(source, dict) else None
         )
         camera_id = (
-            source.get("camera_id") if isinstance(source, dict) else None
+            source.get("camera_id") or source.get("camera")
+            if isinstance(source, dict) else None
         )
 
         if settings.DEBUG:
@@ -98,17 +100,18 @@ class DetectionEventView(APIView):
                 event, created = DetectionEvent.objects.get_or_create(
                     read_id=data["read_id"],
                     defaults={
+                        "type": data["type"],
                         "schema_version": data["schema_version"],
                         "camera_id": data["camera_id"],
                         "timestamp": data["timestamp"],
-                        "plate": data["plate"],
+                        "data": data["data"],
                         "valid": data["valid"],
                         "confidence": data["confidence"],
-                        "plate_image_uri": data.get("plate_image_uri") or "",
                         "vehicle_image_uri": data.get("vehicle_image_uri") or "",
+                        "image": data.get("image"),
                     },
                 )
-                if created:
+                if created and event.type == DetectionEvent.Type.VEHICLE:
                     evaluate_detection(event)
         except DatabaseError:
             logger.exception(
@@ -125,13 +128,14 @@ class DetectionEventView(APIView):
                 getattr(event, field) != data[field]
                 for field in (
                     "schema_version",
+                    "type",
                     "camera_id",
                     "timestamp",
-                    "plate",
+                    "data",
                     "valid",
                     "confidence",
                 )
-            ):
+            ) or ("image" in data and bytes(event.image or b"") != data["image"]):
                 logger.warning(
                     "Conflicting detection payload for existing read_id",
                     extra={

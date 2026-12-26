@@ -15,7 +15,7 @@ def evaluate_detection(event):
         return
 
     matching_vehicle = Vehicle.objects.filter(
-        plate=event.plate,
+        plate=event.data,
         active=True,
     ).first()
     if matching_vehicle is None:

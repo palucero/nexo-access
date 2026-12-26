@@ -54,22 +54,22 @@ aceptado para un evento es:
   "camera_id": "camera-01",
   "read_id": "lectura-unica",
   "timestamp": "2026-12-01T19:42:39.435-03:00",
-  "plate": "AB 123 CD",
+  "data": "AB 123 CD",
   "valid": true,
   "confidence": 0.9876
 }
 ```
 
-Las rutas opcionales `plate_image_uri` y `vehicle_image_uri` pueden incluirse
-en el evento plano o dentro de `read` en el sobre. Se conservan para mostrar
-las imágenes en «Detecciones recientes».
+La ruta opcional `vehicle_image_uri` puede incluirse en el evento plano o en
+`read`. La antigua `plate_image_uri` se ignora en nuevas detecciones: no se
+guarda ni se muestra el recorte de patente.
 
-Tambien se acepta el sobre emitido por `event_to_dict`:
+También se acepta el sobre de lectura:
 
 ```json
 {
   "schema_version": 1,
-  "type": "plate_read",
+  "type": "vehicle",
   "source_id": "camera-01",
   "ts": "2026-12-01T22:42:39.435Z",
   "wall_time": "2026-12-01T22:42:39.435Z",
@@ -77,7 +77,7 @@ Tambien se acepta el sobre emitido por `event_to_dict`:
     "schema_version": 1,
     "camera_id": "camera-01",
     "read_id": "lectura-unica",
-    "plate": "AB 123 CD",
+    "data": "AB 123 CD",
     "valid": true,
     "confidence": 0.9876
   },
@@ -89,10 +89,13 @@ En el sobre, los datos de lectura se toman de `read`; `read.camera_id` debe
 coincidir con `source_id`. El timestamp persistido se toma de `wall_time`,
 convertido de UTC a `America/Argentina/Buenos_Aires` y representado sin zona
 como `YYYY-MM-DDTHH:mm:ss.sss`; Nexo interpreta ese valor en la zona argentina
-antes de persistirlo. El formato plano anterior sigue aceptado.
+antes de persistirlo. El formato plano anterior y el tipo de sobre anterior
+`plate_read` siguen aceptados.
 
-`read_id` es la clave de idempotencia. `plate` se normaliza a mayusculas,
-eliminando espacios y separadores. Los eventos `plate_session_closed`,
+`read_id` es la clave de idempotencia. En un vehículo, `data` contiene la
+patente, normalizada a mayúsculas sin espacios ni separadores. Se acepta
+`plate` en lugar de `data`; si ambos se envían, deben coincidir.
+Los eventos `plate_session_closed`,
 `camera_up` y `camera_down` se aceptan e ignoran sin persistencia ni
 evaluacion de reglas. La autenticacion Bearer tambien es obligatoria para
 estos eventos. Los eventos rechazados no registran la patente ni credenciales.
@@ -102,21 +105,55 @@ Con `DJANGO_DEBUG=true`, el logger `ingestion.views` muestra campos seguros del
 evento y códigos de validación. No imprime el contenido de la patente, del campo
 `payload` ni credenciales. Mantenga `DJANGO_DEBUG=false` fuera del entorno local.
 
-Para consultar las imágenes, configure `DETECTION_IMAGES_ROOT` con la ruta
+El endpoint también acepta eventos de cam-mobile en el siguiente formato; esto
+no configura por sí solo el transporte ni la autenticación entre servicios:
+
+```json
+{
+  "type": "vehicle",
+  "timestamp": 1796164959435,
+  "camera": "camera-01",
+  "relational_id": "0f84695b-b972-4a2d-b1ab-f78f25c90504",
+  "confidence": 0.9876,
+  "data": "AB123CD",
+  "image": "<JPEG completo en Base64 sin prefijo>"
+}
+```
+
+`type` es `vehicle` o `person`; `timestamp` es epoch en milisegundos y
+`relational_id` es el UUID de idempotencia. `data` es una cadena para `vehicle`
+o un arreglo de 128 números finitos para `person`. Se aceptan los campos
+anteriores `plate` y `embedding` en lugar de `data`; si se envían ambos deben
+coincidir. `embeddingDimension`, si está presente, debe valer 128 para un
+vector. La imagen completa y `data`, incluido el vector facial, se almacenan
+en la base de datos; proteja el acceso y la retención de estos datos sensibles.
+Nexo no realiza reconocimiento de identidad de personas, por lo que se
+presentan como «Desconocido» y no se evalúan reglas de vehículos. El productor
+debe seleccionar el fotograma de mayor confianza y omitir trazas sin rostro o
+patente. Por compatibilidad, si llega un evento sin esa información se
+conserva como inválido, se muestra «Desconocido» y no se ejecutan reglas
+automáticas. El Base64 se limita a 32 MiB; el límite del cuerpo HTTP se puede
+ajustar con `DATA_UPLOAD_MAX_MEMORY_SIZE` (34 MiB por defecto).
+
+La migración copia las patentes históricas a `data` y deja `null` si no había
+patente. Los vectores anteriores no se almacenaban y no se pueden recuperar.
+Una reversión restaura las patentes, pero no conserva los vectores.
+
+Para consultar las imágenes históricas por ruta, configure `DETECTION_IMAGES_ROOT` con la ruta
 absoluta al directorio `data/images` de plate-recognition, accesible desde el
 servidor de Nexo. Por defecto se usa el directorio del proyecto hermano
 `plate-recognition/data/images`. Solo usuarios administradores pueden acceder
-a las imágenes y las rutas deben permanecer dentro de ese directorio. En
+a la imagen y las rutas deben permanecer dentro de ese directorio. En
 eventos anteriores que no conservaron las rutas, se busca el identificador de
 lectura en ese directorio al abrir la imagen; si falta o hay más de una
-coincidencia, se informa que no está disponible.
+coincidencia, se informa que no está disponible. Los recortes históricos no se
+eliminan del almacenamiento externo, pero no se ofrecen en la consola.
 
 La respuesta `202` confirma una nueva detección persistida; `200` confirma un
 `read_id` ya recibido, y `409` indica que se reutilizó un `read_id` con datos
-diferentes. El emisor conserva los eventos en una cola SQLite duradera y
-reintenta hasta obtener una respuesta exitosa; por eso los duplicados son
-esperables y seguros. En producción, publique este endpoint detrás de HTTPS y
-configure el mismo token Bearer en ambos servicios. No exponga el servidor de
+diferentes. Los emisores pueden reintentar los eventos y los duplicados
+idénticos son seguros. En producción, publique este endpoint detrás de HTTPS y
+configure su token Bearer en los emisores que utilicen este endpoint. No exponga el servidor de
 desarrollo ni use HTTP fuera de loopback.
 
 ## CRUD de patentes, actuadores y reglas
