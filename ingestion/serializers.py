@@ -155,6 +155,7 @@ class DetectionEventSerializer(serializers.Serializer):
             "confidence": source["confidence"],
         }
         validated = super().to_internal_value(normalized)
+        validated["relational_id"] = str(source["relational_id"])
         validated["image"] = source["image"]
         return validated
 
@@ -280,6 +281,12 @@ class MobileDetectionSerializer(serializers.Serializer):
             raise serializers.ValidationError({"embeddingDimension": "expected 128"})
         return attrs
 
+
+class MobileEventSerializer(DetectionEventSerializer):
+    def to_internal_value(self, data):
+        return self._mobile_event(data)
+
+
 def face_vector(value: Any) -> list[float]:
     """Validate and scale a face vector without overflowing its norm."""
     if not isinstance(value, list) or len(value) != 128:
@@ -363,8 +370,14 @@ class V2DetectionEventSerializer(serializers.Serializer):
         event_type = data["type"]
         value = data["value"]
         if event_type == "face":
-            data["value"] = FaceVectorField().run_validation(value)
-            data["read_id"] = str(serializers.UUIDField().run_validation(data["read_id"]))
+            try:
+                data["value"] = FaceVectorField().run_validation(value)
+            except serializers.ValidationError as error:
+                raise serializers.ValidationError({"value": error.detail}) from error
+            try:
+                data["read_id"] = str(serializers.UUIDField().run_validation(data["read_id"]))
+            except serializers.ValidationError as error:
+                raise serializers.ValidationError({"read_id": error.detail}) from error
         elif event_type == "license_plate":
             if not isinstance(value, str) or not value or len(value) > 64:
                 raise serializers.ValidationError({"value": "invalid plate"})

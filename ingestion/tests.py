@@ -570,4 +570,4 @@ class DetectionDataMigrationTests(TransactionTestCase):
         OldEvent = old_apps.get_model("ingestion", "DetectionEvent")
         self.assertEqual(OldEvent.objects.get(read_id="identified").plate, "AB123CD")
         self.assertEqual(OldEvent.objects.get(read_id="unknown").plate, "")
-        MigrationExecutor(connection).migrate([("ingestion", "0005_detection_data")])
+        MigrationExecutor(connection).migrate([("ingestion", "0007_detectionevent_relational_id")])

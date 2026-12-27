@@ -23,6 +23,7 @@ class DetectionEvent(models.Model):
     schema_version = models.PositiveSmallIntegerField()
     camera_id = models.CharField(max_length=128)
     read_id = models.CharField(max_length=128, unique=True)
+    relational_id = models.CharField(max_length=128, blank=True, db_index=True)
     timestamp = models.DateTimeField()
     data = models.JSONField(null=True, blank=True)
     valid = models.BooleanField()

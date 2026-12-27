@@ -5,7 +5,7 @@ from typing import Any
 from cryptography.fernet import InvalidToken
 from django.conf import settings
 from django.db import DatabaseError, transaction
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -13,7 +13,10 @@ from config.models import SystemParameters
 from .authentication import ApiKeyPermission, BearerIntegrationPermission
 from .face_matching import best_face_match, rounded_similarity
 from .models import Camera, DetectionEvent, PersonDetectionEvent, RejectedDetection, V2DetectionEvent
-from .serializers import DetectionEventSerializer, PersonDetectionEventSerializer, V2DetectionEventSerializer
+from .serializers import (
+    DetectionEventSerializer, MobileDetectionSerializer, MobileEventSerializer,
+    PersonDetectionEventSerializer, V2DetectionEventSerializer,
+)
 from rules.services import evaluate_detection
 
 
@@ -111,6 +114,7 @@ class DetectionEventView(APIView):
                         "type": data["type"],
                         "schema_version": data["schema_version"],
                         "camera_id": data["camera_id"],
+                        "relational_id": data.get("relational_id", ""),
                         "timestamp": data["timestamp"],
                         "data": data["data"],
                         "valid": data["valid"],
@@ -143,6 +147,8 @@ class DetectionEventView(APIView):
                     "valid",
                     "confidence",
                 )
+            ) or (
+                "relational_id" in data and event.relational_id != data["relational_id"]
             ) or ("image" in data and bytes(event.image or b"") != data["image"]):
                 logger.warning(
                     "Conflicting detection payload for existing read_id",
@@ -305,27 +311,29 @@ class V2DetectionEventView(DetectionEventView):
     permission_classes = [ApiKeyPermission]
 
     def post(self, request):
-        serializer = V2DetectionEventSerializer(data=request.data)
+        payload = request.data if isinstance(request.data, dict) else {}
+        mobile = "camera" in payload or (
+            "image" in payload and "schema_version" not in payload and "value" not in payload
+        )
+        serializer = (MobileEventSerializer if mobile else V2DetectionEventSerializer)(
+            data=request.data
+        )
         if not serializer.is_valid():
-            payload = request.data if isinstance(request.data, dict) else {}
-            try:
-                RejectedDetection.objects.create(
-                    read_id=self._safe_identifier(payload.get("read_id")),
-                    camera_id=self._safe_identifier(payload.get("camera_id")),
-                    reason_code="invalid_payload",
-                )
-            except DatabaseError:
-                logger.error("Failed to persist rejected detection")
-                return Response(
-                    {"detail": "event could not be persisted"},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-            return Response(
-                {"detail": "event rejected", "reason_code": "invalid_payload"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            allowed = set(serializer.fields) | set(MobileDetectionSerializer().fields)
+            return self._reject_invalid(request, serializer.errors, allowed)
 
         data = serializer.validated_data
+        if mobile:
+            try:
+                data["read_id"] = str(serializers.UUIDField().run_validation(
+                    request.headers.get("Idempotency-Key")
+                ))
+            except serializers.ValidationError as error:
+                return self._reject_invalid(
+                    request, {"Idempotency-Key": error.detail}, {"Idempotency-Key"}
+                )
+            return self._persist_plate_event(data)
+
         fields = {
             "schema_version": data["schema_version"],
             "type": data["type"],
@@ -384,3 +392,28 @@ class V2DetectionEventView(DetectionEventView):
                 {"detail": "event could not be persisted"},
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
+
+    def _reject_invalid(self, request, validation_errors, allowed_fields):
+        payload = request.data if isinstance(request.data, dict) else {}
+        try:
+            RejectedDetection.objects.create(
+                read_id=self._safe_identifier(payload.get("read_id")),
+                camera_id=self._safe_identifier(payload.get("camera_id") or payload.get("camera")),
+                reason_code="invalid_payload",
+            )
+        except DatabaseError:
+            logger.error("Failed to persist rejected detection")
+            return Response(
+                {"detail": "event could not be persisted"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        errors = self._safe_validation_errors({
+            field: details
+            for field, details in validation_errors.items()
+            if field in allowed_fields or field == "non_field_errors"
+        })
+        logger.warning("Rejected v2 detection event: validation=%s", errors)
+        return Response(
+            {"detail": "event rejected", "reason_code": "invalid_payload", "errors": errors},
+            status=status.HTTP_400_BAD_REQUEST,
+        )

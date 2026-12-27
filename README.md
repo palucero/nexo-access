@@ -211,6 +211,12 @@ el encabezado `apiKey: <API_KEY>`, configurado mediante la variable de entorno
 `API_KEY`. Si no está configurada, se rechazan todas las solicitudes. Utilice
 HTTPS y mantenga la clave secreta.
 
+También acepta el formato móvil descrito arriba, con su encabezado
+`Idempotency-Key` obligatorio (UUID único por evento). `relational_id` se
+conserva para asociar eventos y puede repetirse entre eventos diferentes.
+Los reintentos con la misma clave y datos idénticos responden 200; si cambian
+los datos responden 409. La autenticación sigue siendo mediante `apiKey`.
+
 ```json
 {
   "schema_version": 1,
@@ -237,6 +243,8 @@ La respuesta es 202 para un evento nuevo, 200 para un duplicado, 409 para un
 `read_id` reutilizado con otros metadatos o patente, 400 para datos inválidos y
 503 si falla el procesamiento. Como en el endpoint facial existente, el
 embedding de un duplicado no se compara ni se vuelve a procesar.
+Una respuesta 400 de v2 incluye `errors` con nombres de campos y códigos de
+validación, sin sus valores; estos códigos también se registran en el servidor.
 
 ## CRUD de patentes, actuadores y reglas
 

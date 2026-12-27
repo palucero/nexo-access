@@ -1,3 +1,4 @@
+import base64
 import json
 import uuid
 from unittest.mock import patch
@@ -36,6 +37,66 @@ class V2DetectionTests(APITestCase):
 
     def send(self, payload):
         return self.client.post(self.url, payload, format="json", HTTP_APIKEY="integration-key")
+
+    def mobile_payload(self, kind):
+        return {
+            "type": kind,
+            "camera": "camera-mobile",
+            "timestamp": 1796164959435,
+            "relational_id": str(uuid.uuid4()),
+            "confidence": 0.9,
+            "image": base64.b64encode(b"\xff\xd8\xfffull-image\xff\xd9").decode(),
+            "data": "AB123CD" if kind == "vehicle" else [0.1] * 128,
+        }
+
+    def test_mobile_events_use_api_key_and_event_idempotency_key(self):
+        payload = self.mobile_payload("vehicle")
+        key = str(uuid.uuid4())
+        kwargs = {"HTTP_APIKEY": "integration-key", "HTTP_IDEMPOTENCY_KEY": key}
+        first = self.client.post(self.url, payload, format="json", **kwargs)
+        self.assertEqual(first.status_code, 202)
+        event = DetectionEvent.objects.get(read_id=key)
+        self.assertEqual(event.type, "vehicle")
+        self.assertEqual(event.data, "AB123CD")
+        self.assertEqual(event.relational_id, payload["relational_id"])
+        self.assertEqual(bytes(event.image), base64.b64decode(payload["image"]))
+        self.assertEqual(self.client.post(self.url, payload, format="json", **kwargs).status_code, 200)
+        payload["data"] = "XY987ZT"
+        self.assertEqual(self.client.post(self.url, payload, format="json", **kwargs).status_code, 409)
+
+    def test_mobile_person_and_vehicle_can_share_relational_id(self):
+        vehicle = self.mobile_payload("vehicle")
+        person = self.mobile_payload("person")
+        person["relational_id"] = vehicle["relational_id"]
+        person["embeddingDimension"] = 128
+        for payload in (vehicle, person):
+            response = self.client.post(
+                self.url, payload, format="json", HTTP_APIKEY="integration-key",
+                HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+            )
+            self.assertEqual(response.status_code, 202)
+        self.assertEqual(DetectionEvent.objects.filter(relational_id=vehicle["relational_id"]).count(), 2)
+
+    def test_mobile_requires_idempotency_key_and_valid_data(self):
+        payload = self.mobile_payload("vehicle")
+        unauthorized = self.client.post(
+            self.url, payload, format="json", HTTP_APIKEY="wrong",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertIn(unauthorized.status_code, (401, 403))
+        for key in ("", "not-a-uuid"):
+            response = self.client.post(
+                self.url, payload, format="json", HTTP_APIKEY="integration-key",
+                HTTP_IDEMPOTENCY_KEY=key,
+            )
+            self.assertEqual(response.status_code, 400)
+        payload["image"] = "not-base64"
+        response = self.client.post(
+            self.url, payload, format="json", HTTP_APIKEY="integration-key",
+            HTTP_IDEMPOTENCY_KEY=str(uuid.uuid4()),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(DetectionEvent.objects.exists())
 
     def test_api_key_required_and_disabled_when_not_configured(self):
         for key in ("", "wrong"):
@@ -125,6 +186,44 @@ class V2DetectionTests(APITestCase):
             self.assertEqual(self.send(payload).status_code, 400)
         self.assertEqual(self.send(self.payload("face", "not-a-uuid")).status_code, 400)
         self.assertFalse(V2DetectionEvent.objects.exists())
+
+    @override_settings(DEBUG=False, SECURE_SSL_REDIRECT=False)
+    def test_validation_diagnostics_exclude_sensitive_values(self):
+        payload = self.payload("face", str(uuid.uuid4()))
+        payload["timestamp"] = "private-timestamp"
+        payload["value"] = ["private-vector"]
+        payload["image"] = "private-image"
+        payload["plate"] = "private-plate"
+        payload["token"] = "private-token"
+
+        with self.assertLogs("ingestion.views", level="WARNING") as logs:
+            response = self.send(payload)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["reason_code"], "invalid_payload")
+        self.assertEqual(response.data["errors"]["timestamp"], ["invalid"])
+        self.assertNotIn("image", response.data["errors"])
+        for secret in ("private-timestamp", "private-vector", "private-image", "private-plate", "private-token", "integration-key"):
+            self.assertNotIn(secret, str(response.data))
+            self.assertNotIn(secret, "\n".join(logs.output))
+
+        payload["timestamp"] = "2026-12-01T22:42:39.435123Z"
+        with self.assertLogs("ingestion.views", level="WARNING") as logs:
+            response = self.send(payload)
+        self.assertEqual(response.data["errors"]["value"], ["invalid"])
+        self.assertNotIn("private-vector", str(response.data))
+        self.assertNotIn("private-vector", "\n".join(logs.output))
+
+    def test_missing_value_is_reported_without_payload_content(self):
+        payload = self.payload("vehicle")
+        payload["ignored"] = "private-identification"
+        del payload["value"]
+
+        response = self.send(payload)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["errors"]["value"], ["required"])
+        self.assertNotIn("private-identification", str(response.data))
 
     def test_processing_failure_rolls_back_metadata_and_can_be_retried(self):
         payload = self.payload("face", str(uuid.uuid4()))
