@@ -22,3 +22,14 @@ class BearerIntegrationPermission(permissions.BasePermission):
             return False
 
         return compare_digest(configured_token, supplied_token)
+
+
+class ApiKeyPermission(permissions.BasePermission):
+    message = "invalid integration credentials"
+
+    def has_permission(self, request, view):
+        configured_key = settings.API_KEY
+        supplied_key = request.headers.get("apiKey", "")
+        if not configured_key or not supplied_key:
+            return False
+        return compare_digest(configured_key.encode("utf-8"), supplied_key.encode("utf-8"))

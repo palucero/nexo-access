@@ -39,6 +39,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    "config",
     "plates",
     "ingestion",
     "actuators",
@@ -51,6 +52,7 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
+    'users.views._FaceUploadMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
@@ -133,6 +135,25 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = env.int(
     "DATA_UPLOAD_MAX_MEMORY_SIZE", default=34 * 1024 * 1024
 )
 
+NEXO_FACE_DETECTOR_PATH = Path(env(
+    "NEXO_FACE_DETECTOR_PATH",
+    default=str(
+        BASE_DIR.parent / "plate-recognition" / "models" / "detector"
+        / "face_detection_yunet_2023mar.onnx"
+    ),
+))
+NEXO_FACE_RECOGNIZER_PATH = Path(env(
+    "NEXO_FACE_RECOGNIZER_PATH",
+    default=str(
+        BASE_DIR.parent / "plate-recognition" / "models" / "face"
+        / "face_recognition_sface_2021dec.onnx"
+    ),
+))
+
+NEXO_FACE_PHOTO_MAX_PIXELS = env.int("NEXO_FACE_PHOTO_MAX_PIXELS", default=20_000_000)
+NEXO_FACE_PHOTO_MAX_SIDE = env.int("NEXO_FACE_PHOTO_MAX_SIDE", default=10_000)
+NEXO_FACE_MATCH_MIN_SIMILARITY = env.float("NEXO_FACE_MATCH_MIN_SIMILARITY", default=0.8)
+
 # Default primary key field type
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
@@ -182,5 +203,6 @@ NEXO_INTEGRATION_BEARER_TOKEN = env(
     "NEXO_INTEGRATION_BEARER_TOKEN",
     default="",
 )
+API_KEY = env("API_KEY", default="")
 
 FERNET_KEYS = env.list("FERNET_KEYS", default=[SECRET_KEY])
