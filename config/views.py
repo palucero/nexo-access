@@ -1,25 +1,32 @@
 from collections import defaultdict
 from pathlib import Path, PureWindowsPath
 import re
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
+from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q
+from django.db.models import CharField, Count, F, Q, Value
 from django.db.models.deletion import ProtectedError
-from django.http import FileResponse, Http404
+from django.db.models.functions import Cast
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
 from actuators.models import Actuator
 from audit.models import ActivationAudit, OutboxItem
 from audit.worker import process_item
-from ingestion.models import Camera, DetectionEvent
+from ingestion.models import Camera, DetectionEvent, PersonDetectionEvent
 from plates.models import ListVehicles, Vehicle
 from rules.models import ActivationRule
 
-from .forms import ActivationRuleForm, CameraForm, ListVehiclesForm, VehicleForm
+from .forms import (
+    ActivationRuleForm, CameraForm, ListVehiclesForm, RecentEventsFilterForm,
+    SystemParametersForm, VehicleForm,
+)
+from .models import SystemParameters
 
 OUTBOX_STATUS_TITLES = {
     OutboxItem.Status.PENDING: "Pendiente de envío",
@@ -43,17 +50,70 @@ def dashboard(request):
         "failed_count": OutboxItem.objects.filter(
             status=OutboxItem.Status.FAILED
         ).count(),
-        **_recent_events_context(),
+        **_recent_events_context(request),
     }
     return render(request, "console/dashboard.html", context)
 
 
-def _recent_events_context():
-    events = list(DetectionEvent.objects.order_by("-received_at")[:8])
+def _recent_events_context(request):
+    form = RecentEventsFilterForm(request.GET)
+    plates = DetectionEvent.objects.all()
+    persons = PersonDetectionEvent.objects.all()
+    if form.is_valid():
+        filters = form.cleaned_data
+        if filters["date"]:
+            plates = plates.filter(timestamp__date=filters["date"])
+            persons = persons.filter(timestamp__date=filters["date"])
+        if filters["camera"]:
+            plates = plates.filter(camera_id=filters["camera"])
+            persons = persons.filter(camera_id=filters["camera"])
+        if filters["type"] == "plate":
+            persons = persons.none()
+        elif filters["type"] == "person":
+            plates = plates.filter(type=DetectionEvent.Type.PERSON)
+        if filters["type"] == "plate":
+            plates = plates.filter(type=DetectionEvent.Type.VEHICLE)
+    else:
+        plates = plates.none()
+        persons = persons.none()
+
+    def event_keys(queryset, kind):
+        return (
+            queryset.order_by()
+            .annotate(kind=Value(kind, output_field=CharField()), sort_id=Cast("pk", CharField()))
+            .values_list("timestamp", "kind", "sort_id")
+        )
+
+    combined = event_keys(plates, "plate").union(
+        event_keys(persons, "person"), all=True
+    ).order_by("-timestamp", "-kind", "-sort_id")
+    page = Paginator(combined, SystemParameters.current().recent_events_page_size).get_page(
+        request.GET.get("page")
+    )
+    keys = list(page.object_list)
+    plate_ids = [identifier for _, kind, identifier in keys if kind == "plate"]
+    person_ids = [UUID(identifier) for _, kind, identifier in keys if kind == "person"]
+    plates_by_id = {str(event.pk): event for event in DetectionEvent.objects.filter(pk__in=plate_ids).defer("image")}
+    persons_by_id = {
+        str(event.pk): event
+        for event in PersonDetectionEvent.objects.filter(pk__in=person_ids)
+        .select_related("person").defer("person__face_embedding")
+    }
+    selected = [
+        (timestamp, kind, identifier, event)
+        for timestamp, kind, identifier in keys
+        if (event := (plates_by_id if kind == "plate" else persons_by_id).get(
+            identifier if kind == "plate" else str(UUID(identifier))
+        ))
+    ]
+    events = [event for _, kind, _, event in selected if kind == "plate"]
     vehicles_by_plate = {
         vehicle.plate: vehicle
         for vehicle in Vehicle.objects.filter(
-            plate__in={event.plate for event in events}
+            plate__in={
+                event.data for event in events
+                if event.type == DetectionEvent.Type.VEHICLE and event.data
+            }
         ).prefetch_related("vehicle_lists")
     }
 
@@ -81,8 +141,23 @@ def _recent_events_context():
         rules_by_camera[rule.camera.name].append(rule)
 
     rows = []
-    for event in events:
-        vehicle = vehicles_by_plate.get(event.plate)
+    for _, kind, _, event in selected:
+        if kind == "person":
+            rows.append({
+                "id": event.event_id,
+                "type": "Persona",
+                "is_person": True,
+                "is_legacy_person": True,
+                "received_at": event.timestamp,
+                "camera_id": event.camera_id,
+                "identification": event.person.name if event.person else "Desconocido",
+                "confidence": None,
+                "valid": None,
+                "lists": [],
+                "actions": [],
+            })
+            continue
+        vehicle = vehicles_by_plate.get(event.data) if event.type == DetectionEvent.Type.VEHICLE else None
         details = []
         if vehicle is not None:
             details = [
@@ -97,9 +172,12 @@ def _recent_events_context():
         rows.append(
             {
                 "id": event.id,
-                "received_at": event.received_at,
+                "type": "Persona" if event.type == DetectionEvent.Type.PERSON else "Vehículo",
+                "is_person": event.type == DetectionEvent.Type.PERSON,
+                "is_legacy_person": False,
+                "received_at": event.timestamp,
                 "camera_id": event.camera_id,
-                "plate": event.plate,
+                "identification": event.data if event.type == DetectionEvent.Type.VEHICLE and event.data else "Desconocido",
                 "valid": event.valid,
                 "confidence": event.confidence,
                 "details": details,
@@ -111,10 +189,19 @@ def _recent_events_context():
                 "actions": _event_actions(
                     outbox_by_event[event.id],
                     rules_by_camera[event.camera_id],
-                ),
+                ) if event.type == DetectionEvent.Type.VEHICLE else [],
             }
         )
-    return {"recent_events": rows}
+    query = request.GET.copy()
+    query.pop("page", None)
+    encoded_query = query.urlencode()
+    return {
+        "recent_events": rows,
+        "recent_events_filter": form,
+        "recent_events_cameras": Camera.objects.order_by("name"),
+        "recent_events_page": page,
+        "recent_events_query": f"{encoded_query}&" if encoded_query else "",
+    }
 
 
 def _event_actions(outbox_items, camera_rules):
@@ -154,6 +241,8 @@ def _event_actions(outbox_items, camera_rules):
 @require_POST
 def execute_event_action(request, event_id, rule_id):
     event = get_object_or_404(DetectionEvent, pk=event_id)
+    if event.type != DetectionEvent.Type.VEHICLE:
+        raise Http404
     rule = get_object_or_404(
         ActivationRule.objects.select_related("actuator", "action", "camera"),
         pk=rule_id,
@@ -216,21 +305,69 @@ def dashboard_recent_events(request):
     return render(
         request,
         "console/_recent_events.html",
-        _recent_events_context(),
+        _recent_events_context(request),
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+@require_http_methods(["GET", "POST"])
+def system_parameters(request):
+    form = SystemParametersForm(
+        request.POST if request.method == "POST" else None,
+        instance=SystemParameters.current(),
+    )
+    if request.method == "POST" and form.is_valid():
+        SystemParameters.objects.update_or_create(pk=1, defaults=form.cleaned_data)
+        messages.success(request, "Parametrización guardada.")
+        return redirect("console:system-parameters")
+    return render(
+        request, "console/form.html",
+        {
+            "form": form,
+            "title": "Parametrización",
+            "back_url": "console:dashboard",
+        },
     )
 
 
 @staff_member_required(login_url="/admin/login/")
 def detection_image(request, event_id, kind):
-    suffixes = {"plate": ("_plate.png", "image/png"), "vehicle": ("_vehicle.jpg", "image/jpeg")}
+    suffixes = {"vehicle": ("_vehicle.jpg", "image/jpeg")}
     if kind not in suffixes:
         raise Http404
     event = get_object_or_404(DetectionEvent, pk=event_id)
+    if event.image:
+        response = HttpResponse(bytes(event.image), content_type="image/jpeg")
+        if request.GET.get("download") == "1":
+            response["Content-Disposition"] = f'attachment; filename="detection-{event.id}.jpg"'
+        response["X-Content-Type-Options"] = "nosniff"
+        response["Cache-Control"] = "private, no-store"
+        return response
+    if event.type != DetectionEvent.Type.VEHICLE:
+        raise Http404
     suffix, content_type = suffixes[kind]
+    return _detection_image_response(
+        request, getattr(event, f"{kind}_image_uri"), event.read_id, suffix, content_type,
+        legacy_lookup=True,
+    )
+
+
+@staff_member_required(login_url="/admin/login/")
+def person_detection_image(request, event_id, kind):
+    suffixes = {"person": ("_person.jpg", "image/jpeg")}
+    if kind not in suffixes:
+        raise Http404
+    event = get_object_or_404(PersonDetectionEvent, pk=event_id)
+    suffix, content_type = suffixes[kind]
+    return _detection_image_response(
+        request, getattr(event, f"{kind}_image_uri"), str(event.event_id), suffix, content_type,
+    )
+
+
+def _detection_image_response(request, uri, identifier, suffix, content_type, legacy_lookup=False):
     root = Path(settings.DETECTION_IMAGES_ROOT).resolve()
-    uri = getattr(event, f"{kind}_image_uri")
-    filename = f"{event.read_id}{suffix}"
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", event.read_id):
+    filename = f"{identifier}{suffix}"
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
         raise Http404
 
     if uri:
@@ -243,12 +380,14 @@ def detection_image(request, event_id, kind):
         path = path.resolve()
         if not path.is_relative_to(root) or path.name != filename:
             raise Http404
-    else:
+    elif legacy_lookup:
         # Older events did not persist URIs; locate their unique read ID on demand.
         matches = [p for p in root.rglob(filename) if p.resolve().is_relative_to(root) and p.is_file()]
         if len(matches) != 1:
             raise Http404
         path = matches[0]
+    else:
+        raise Http404
 
     try:
         response = FileResponse(

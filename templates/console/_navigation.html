@@ -2,11 +2,18 @@
   <a class="brand" href="{% url 'console:dashboard' %}">Nexo Access</a>
   <nav aria-label="Navegación principal">
     <a href="{% url 'console:vehicle-list' %}">Vehículos</a>
+    <a href="{% url 'console:person-list' %}">Persona</a>
     <a href="{% url 'console:list-list' %}">Listas</a>
-    <a href="{% url 'console:rule-list' %}">Reglas</a>
-    <a href="{% url 'console:camera-list' %}">Cámaras</a>
-    <a href="/api/actuators/">Actuadores</a>
-    <a href="/api/actuators/actions/">Acciones</a>
+    <details class="nav-dropdown">
+      <summary>Configuración</summary>
+      <div class="nav-dropdown-menu">
+        <a href="{% url 'console:camera-list' %}">Cámaras</a>
+        <a href="/api/actuators/">Actuadores</a>
+        <a href="/api/actuators/actions/">Acciones</a>
+        <a href="{% url 'console:rule-list' %}">Reglas</a>
+        <a href="{% url 'console:system-parameters' %}">Parametrización</a>
+      </div>
+    </details>
   </nav>
   <div class="account">
     <span>{{ request.user.get_username }}</span>
